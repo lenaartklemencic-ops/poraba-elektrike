@@ -1,0 +1,168 @@
+const timeZone = 'Europe/Ljubljana';
+const quarterHour = 15 * 60_000;
+const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone });
+const clock = new Intl.DateTimeFormat('sl-SI', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const dateLabel = new Intl.DateTimeFormat('sl-SI', { timeZone: 'UTC', dateStyle: 'medium' });
+const number = new Intl.NumberFormat('sl-SI', { maximumFractionDigits: 2 });
+const euro = new Intl.NumberFormat('sl-SI', { style: 'currency', currency: 'EUR' });
+const consumptionType = '32.0.2.4.1.2.12.0.0.0.0.0.0.0.0.3.72.0';
+const holidays = new Set(['01-01', '01-02', '02-08', '04-27', '05-01', '05-02', '06-25', '08-15', '10-31', '11-01', '12-25', '12-26']);
+const easterMondays = new Set(['2025-04-21', '2026-04-06', '2027-03-29']);
+
+export function shiftDate(day, days) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function midnight(day) {
+  const utc = Date.parse(`${day}T00:00:00Z`);
+  const localHour = Number(clock.format(utc).slice(0, 2));
+  return utc - localHour * 3_600_000;
+}
+
+function yearAgo(day) {
+  const previous = `${Number(day.slice(0, 4)) - 1}${day.slice(4)}`;
+  return shiftDate(previous, 0) === previous ? previous : previous.replace('-02-29', '-02-28');
+}
+
+function isWorkday(day) {
+  const weekDay = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return weekDay >= 1 && weekDay <= 5 && !holidays.has(day.slice(5)) && !easterMondays.has(day);
+}
+
+function price(day, hour, weekday) {
+  const supply = weekday && hour >= 6 && hour < 22 ? 0.1199 : 0.0979;
+  if (day < '2026-03-01' || day > '2026-12-31') return supply * 1.22;
+  const season = Number(day.slice(5, 7));
+  const summer = season >= 3 && season <= 10;
+  const tier = (hour >= 7 && hour < 14) || (hour >= 16 && hour < 20)
+    ? 1 : hour >= 6 && hour < 22 ? 2 : 3;
+  const block = tier + Number(summer) + Number(!weekday);
+  const network = [0, 0.02217, 0.01998, 0.01717, 0.01805, 0.01299][block];
+  return (supply + network + 0.00246) * 1.22;
+}
+
+export function summarize(day, payload) {
+  const start = midnight(day);
+  const end = midnight(shiftDate(day, 1));
+  const expected = (end - start) / quarterHour;
+  const blocks = payload.intervalBlocks;
+  if (!Array.isArray(blocks)) throw new Error('Nepričakovan odgovor Moj Elektro.');
+  const byEnd = new Map();
+  let estimated = 0;
+
+  for (const block of blocks) {
+    if (block.readingType !== consumptionType) continue;
+    for (const reading of block.intervalReadings ?? []) {
+      const stamp = Date.parse(reading.timestamp);
+      const raw = reading.value;
+      if (!Number.isFinite(stamp) || stamp <= start || stamp > end || (stamp - start) % quarterHour !== 0 || raw == null || raw === '') continue;
+      const kwh = Number(raw);
+      if (!Number.isFinite(kwh) || kwh < 0) continue;
+      const marked = Boolean(reading.readingQualities?.length);
+      const existing = byEnd.get(stamp);
+      if (existing && existing.kwh !== kwh) throw new Error('Nasprotujoča se odčitka Moj Elektro.');
+      byEnd.set(stamp, { kwh, marked: existing?.marked || marked });
+    }
+  }
+
+  let kwh = 0;
+  let amount = 0;
+  let peak = { kwh: -1, time: start };
+  const weekday = isWorkday(day);
+  for (const [stamp, reading] of byEnd) {
+    const slotStart = stamp - quarterHour;
+    const hour = Number(clock.format(slotStart).slice(0, 2));
+    kwh += reading.kwh;
+    amount += reading.kwh * price(day, hour, weekday);
+    estimated += Number(reading.marked);
+    if (reading.kwh > peak.kwh || (reading.kwh === peak.kwh && slotStart < peak.time)) {
+      peak = { kwh: reading.kwh, time: slotStart };
+    }
+  }
+
+  return { day, kwh, amount, peak, count: byEnd.size, expected, estimated,
+    costLabel: day >= '2026-03-01' && day <= '2026-12-31' ? 'Ocenjeni strošek porabe' : 'Ocenjeni strošek dobave' };
+}
+
+export function report(current, previous) {
+  const day = dateLabel.format(new Date(`${current.day}T00:00:00Z`));
+  const headline = `⚡ Poraba elektrike · ${day}`;
+  if (current.count !== current.expected) {
+    return `${headline}\nMoj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.`;
+  }
+  const peakTime = clock.format(current.peak.time);
+  const comparison = previous?.count === previous?.expected && previous?.kwh > 0
+    ? `${number.format((current.kwh / previous.kwh - 1) * 100)} % glede na isti datum lani (${number.format(previous.kwh)} kWh).` : null;
+  return [headline,
+    `${number.format(current.kwh)} kWh · ${current.costLabel.toLowerCase()} ${euro.format(current.amount)}`,
+    comparison,
+    `Najvišja 15-minutna moč: ${number.format(current.peak.kwh * 4)} kW ob ${peakTime}.`,
+    current.estimated ? `${current.estimated} odčitkov ima oznako kakovosti pri viru.` : null,
+  ].filter(Boolean).join('\n');
+}
+
+async function fetchDay(day, env, request) {
+  const url = new URL('https://api.informatika.si/mojelektro/v1/meter-readings');
+  url.searchParams.set('usagePoint', env.MOJ_ELEKTRO_METER);
+  url.searchParams.set('startTime', day);
+  url.searchParams.set('endTime', shiftDate(day, 1));
+  url.searchParams.set('option', `ReadingType=${consumptionType}`);
+  const response = await request(url, {
+    headers: { 'X-API-TOKEN': env.MOJ_ELEKTRO_TOKEN, Accept: 'application/json' },
+    redirect: 'error', signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Moj Elektro HTTP ${response.status}.`);
+  return summarize(day, await response.json());
+}
+
+export async function runDaily(env, instant, request = fetch, beforeDelivery = () => {}) {
+  if (!env.MOJ_ELEKTRO_METER || !env.MOJ_ELEKTRO_TOKEN || !env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) {
+    throw new Error('Manjka nastavitev za Moj Elektro ali Telegram.');
+  }
+  const day = shiftDate(dateFormatter.format(instant), -1);
+  const [current, previous] = await Promise.all([fetchDay(day, env, request), fetchDay(yearAgo(day), env, request).catch(() => null)]);
+  beforeDelivery();
+  let response;
+  try {
+    response = await request(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: report(current, previous) }),
+      redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new Error('Povezava do Telegrama ni uspela.');
+  }
+  if (!response.ok || !(await response.json()).ok) throw new Error(`Telegram HTTP ${response.status}.`);
+}
+
+export function demoPayload(day, multiplier = 1) {
+  const start = midnight(day);
+  const end = midnight(shiftDate(day, 1));
+  const intervalReadings = [];
+  for (let stamp = start + quarterHour; stamp <= end; stamp += quarterHour) {
+    const hour = Number(clock.format(stamp - quarterHour).slice(0, 2));
+    const value = (hour >= 17 && hour < 20 ? 0.44 : hour >= 6 && hour < 8 ? 0.27 : 0.06) * multiplier;
+    intervalReadings.push({ timestamp: new Date(stamp).toISOString(), value: value.toFixed(4) });
+  }
+  return { intervalBlocks: [{ readingType: consumptionType, intervalReadings }] };
+}
+
+export function demoReport() {
+  const current = summarize('2026-11-12', demoPayload('2026-11-12'));
+  const previous = summarize('2025-11-12', demoPayload('2025-11-12', 1.22));
+  return `DEMO · Sintetični podatki\n\n${report(current, previous)}`;
+}
+
+export default {
+  fetch(request) {
+    if (new URL(request.url).pathname !== '/') return new Response('Stran ne obstaja.', { status: 404 });
+    return new Response(demoReport(), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  },
+  async scheduled(controller, env) {
+    const instant = new Date(controller.scheduledTime);
+    if (clock.format(instant).slice(0, 2) !== '10') return;
+    await runDaily(env, instant, fetch, () => controller.noRetry?.());
+  },
+};
