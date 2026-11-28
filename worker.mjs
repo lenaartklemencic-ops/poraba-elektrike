@@ -111,7 +111,7 @@ async function fetchDay(day, env, request) {
   url.searchParams.set('option', `ReadingType=${consumptionType}`);
   const response = await request(url, {
     headers: { 'X-API-TOKEN': env.MOJ_ELEKTRO_TOKEN, Accept: 'application/json' },
-    redirect: 'error', signal: AbortSignal.timeout(15_000),
+    redirect: 'manual', signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`Moj Elektro HTTP ${response.status}.`);
   return summarize(day, await response.json());
@@ -129,7 +129,7 @@ export async function runDaily(env, instant, request = fetch, beforeDelivery = (
     response = await request(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: report(current, previous) }),
-      redirect: 'error', signal: AbortSignal.timeout(15_000),
+      redirect: 'manual', signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new Error('Povezava do Telegrama ni uspela.');
