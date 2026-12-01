@@ -86,11 +86,12 @@ export function summarize(day, payload) {
     costLabel: day >= '2026-03-01' && day <= '2026-12-31' ? 'Ocenjeni strošek porabe' : 'Ocenjeni strošek dobave' };
 }
 
-export function report(current, previous) {
+export function report(current, previous, boilerKwh) {
+  const boilerLine = boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh)} kWh.`;
   const day = dateLabel.format(new Date(`${current.day}T00:00:00Z`));
   const headline = `⚡ Poraba elektrike · ${day}`;
   if (current.count !== current.expected) {
-    return `${headline}\nMoj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.`;
+    return `${headline}\nMoj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.${boilerLine ? `\n${boilerLine}` : ''}`;
   }
   const peakTime = clock.format(current.peak.time);
   const comparison = previous?.count === previous?.expected && previous?.kwh > 0
@@ -98,6 +99,7 @@ export function report(current, previous) {
   return [headline,
     `${number.format(current.kwh)} kWh · ${current.costLabel.toLowerCase()} ${euro.format(current.amount)}`,
     comparison,
+    boilerLine,
     `Najvišja 15-minutna moč: ${number.format(current.peak.kwh * 4)} kW ob ${peakTime}.`,
     current.estimated ? `${current.estimated} odčitkov ima oznako kakovosti pri viru.` : null,
   ].filter(Boolean).join('\n');
@@ -117,18 +119,61 @@ async function fetchDay(day, env, request) {
   return summarize(day, await response.json());
 }
 
+function isEnergyReading(value) {
+  return Number.isFinite(value) && value >= 0;
+}
+
+async function receiveBoilerReading(request, env) {
+  if (!env?.BOILER_READINGS || !env?.BOILER_INGEST_TOKEN) return new Response(null, { status: 404 });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+
+  const expected = new TextEncoder().encode(`Bearer ${env.BOILER_INGEST_TOKEN}`);
+  const actual = new TextEncoder().encode(request.headers.get('authorization') ?? '');
+  if (actual.length !== expected.length || !crypto.subtle.timingSafeEqual(actual, expected)) {
+    return new Response(null, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const yesterday = shiftDate(dateFormatter.format(new Date()), -1);
+  if (body?.day !== yesterday || !isEnergyReading(body?.kwh)) {
+    return new Response(null, { status: 400 });
+  }
+
+  try {
+    await env.BOILER_READINGS.put(`boiler:${body.day}`, JSON.stringify(body.kwh), { expirationTtl: 7 * 86400 });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+  return new Response(null, { status: 204 });
+}
+
+async function readBoilerReading(day, env) {
+  if (!env.BOILER_READINGS || !env.BOILER_INGEST_TOKEN) return null;
+  try {
+    const value = await env.BOILER_READINGS.get(`boiler:${day}`, 'json');
+    return isEnergyReading(value) ? value : null;
+  } catch {
+    console.warn('Dnevni odčitek bojlerja ni dosegljiv.');
+    return null;
+  }
+}
+
 export async function runDaily(env, instant, request = fetch, beforeDelivery = () => {}) {
   if (!env.MOJ_ELEKTRO_METER || !env.MOJ_ELEKTRO_TOKEN || !env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) {
     throw new Error('Manjka nastavitev za Moj Elektro ali Telegram.');
   }
   const day = shiftDate(dateFormatter.format(instant), -1);
-  const [current, previous] = await Promise.all([fetchDay(day, env, request), fetchDay(yearAgo(day), env, request).catch(() => null)]);
+  const [current, previous, boilerKwh] = await Promise.all([
+    fetchDay(day, env, request),
+    fetchDay(yearAgo(day), env, request).catch(() => null),
+    readBoilerReading(day, env),
+  ]);
   beforeDelivery();
   let response;
   try {
     response = await request(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: report(current, previous) }),
+      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: report(current, previous, boilerKwh) }),
       redirect: 'manual', signal: AbortSignal.timeout(15_000),
     });
   } catch {
@@ -156,8 +201,10 @@ export function demoReport() {
 }
 
 export default {
-  fetch(request) {
-    if (new URL(request.url).pathname !== '/') return new Response('Stran ne obstaja.', { status: 404 });
+  fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/boiler-daily') return receiveBoilerReading(request, env);
+    if (path !== '/') return new Response('Stran ne obstaja.', { status: 404 });
     return new Response(demoReport(), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
   },
   async scheduled(controller, env) {

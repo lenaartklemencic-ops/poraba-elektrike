@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { demoPayload, demoReport, runDaily, summarize } from './worker.mjs';
+import worker, { demoPayload, demoReport, report, runDaily, summarize } from './worker.mjs';
 
 test('a day includes the interval ending at midnight and handles both clock changes', () => {
   for (const [day, slots] of [['2026-03-29', 92], ['2026-10-25', 100], ['2026-11-12', 96]]) {
@@ -49,4 +49,24 @@ test('the public endpoint always serves the synthetic report', async () => {
   const response = worker.fetch(new Request('https://example.test/?live=true'));
   assert.equal(await response.text(), demoReport());
   assert.equal(worker.fetch(new Request('https://example.test/private')).status, 404);
+});
+
+test('boiler readings are optional and zero remains a valid result', () => {
+  const day = '2026-11-12';
+  const full = summarize(day, demoPayload(day));
+  assert.match(report(full, null, 0), /Bojler: 0 kWh/);
+  assert.doesNotMatch(report(full, null), /Bojler/);
+  assert.match(report({ ...full, count: full.count - 1 }, null, 2.4), /Bojler: 2,4 kWh/);
+});
+
+test('the boiler endpoint is disabled until configured and rejects an unauthenticated write', async () => {
+  const request = new Request('https://example.test/api/boiler-daily', { method: 'POST' });
+  assert.equal((await worker.fetch(request, {})).status, 404);
+  const env = {
+    BOILER_INGEST_TOKEN: 'synthetic-only',
+    BOILER_READINGS: { put() { assert.fail('Unexpected write'); } },
+  };
+  assert.equal((await worker.fetch(request, env)).status, 401);
+  assert.equal((await worker.fetch(new Request(request.url), env)).status, 405);
+  assert.doesNotMatch(await worker.fetch(new Request('https://example.test/'), env).text(), /Bojler/);
 });
