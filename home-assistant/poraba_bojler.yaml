@@ -1,0 +1,89 @@
+# Enable Home Assistant packages and place this file under the configured packages directory.
+# In secrets.yaml set these keys to the local values:
+#   boiler_daily_url: HTTPS Worker URL ending in /api/boiler-daily
+#   boiler_ingest_authorization: "Bearer <BOILER_INGEST_TOKEN>"
+#   boiler_power_entity: entity ID of the plug's power sensor (W)
+#   boiler_daily_entity: entity ID of the daily Utility Meter (kWh)
+# Home Assistant and the Worker must both use Europe/Ljubljana.
+
+rest_command:
+  poraba_send_boiler_reading:
+    url: !secret boiler_daily_url
+    method: POST
+    headers:
+      authorization: !secret boiler_ingest_authorization
+    content_type: application/json
+    payload: "{{ {'day': day, 'kwh': kwh | float} | to_json }}"
+
+input_datetime:
+  poraba_bojler_zadnja_prekinitev:
+    name: Bojler zadnja prekinitev merjenja
+    has_date: true
+    has_time: false
+
+automation:
+  - id: poraba_bojler_prekinitev_merjenja
+    alias: Bojler – evidentiraj prekinitev merjenja
+    mode: queued
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: !secret boiler_power_entity
+        to:
+          - unavailable
+          - unknown
+      - trigger: state
+        entity_id: !secret boiler_power_entity
+        from:
+          - unavailable
+          - unknown
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.poraba_bojler_zadnja_prekinitev
+        data:
+          date: "{{ now().date().isoformat() }}"
+
+  - id: poraba_bojler_poslji_dnevno_porabo
+    alias: Bojler – pošlji dnevno porabo Workerju
+    mode: single
+    variables:
+      power_entity: !secret boiler_power_entity
+      daily_entity: !secret boiler_daily_entity
+      day: "{{ (now().date() - timedelta(days=1)).isoformat() }}"
+      last_interruption: "{{ states('input_datetime.poraba_bojler_zadnja_prekinitev') }}"
+      last_reset: "{{ state_attr(daily_entity, 'last_reset') }}"
+      kwh: "{{ state_attr(daily_entity, 'last_period') }}"
+    triggers:
+      - trigger: time
+        at: "07:30:00"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set interruption = as_datetime(last_interruption, none) %}
+          {% set reset = as_datetime(last_reset, none) %}
+          {{ interruption is not none and interruption.date().isoformat() < day
+             and reset is not none and as_local(reset).date() == now().date()
+             and is_number(states(power_entity)) and is_number(states(daily_entity))
+             and is_number(kwh) and kwh | float >= 0 }}
+    actions:
+      - repeat:
+          sequence:
+            - variables:
+                ingest: {}
+            - action: rest_command.poraba_send_boiler_reading
+              data:
+                day: "{{ day }}"
+                kwh: "{{ kwh | float }}"
+              response_variable: ingest
+              continue_on_error: true
+            - if: "{{ ingest.get('status') == 204 }}"
+              then:
+                - stop: Worker je prejel dnevni odčitek bojlerja.
+            - if: "{{ repeat.index < 3 }}"
+              then:
+                - delay: "00:01:00"
+          count: 3
+      - stop: Worker ni potrdil prejema dnevnega odčitka bojlerja.
+        error: true
