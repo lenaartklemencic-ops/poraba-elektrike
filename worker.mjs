@@ -123,15 +123,24 @@ function isEnergyReading(value) {
   return Number.isFinite(value) && value >= 0;
 }
 
+function authorizedSecret(request, header, expected) {
+  const actual = request.headers.get(header);
+  if (!actual || !expected) return false;
+  const encoder = new TextEncoder();
+  const supplied = encoder.encode(actual);
+  const target = encoder.encode(expected);
+  return supplied.length === target.length && crypto.subtle.timingSafeEqual(supplied, target);
+}
+
+function authorizedSender(request, env) {
+  return env.BOILER_INGEST_TOKEN && authorizedSecret(request, 'authorization', `Bearer ${env.BOILER_INGEST_TOKEN}`);
+}
+
 async function receiveBoilerReading(request, env) {
   if (!env?.BOILER_READINGS || !env?.BOILER_INGEST_TOKEN) return new Response(null, { status: 404 });
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 
-  const expected = new TextEncoder().encode(`Bearer ${env.BOILER_INGEST_TOKEN}`);
-  const actual = new TextEncoder().encode(request.headers.get('authorization') ?? '');
-  if (actual.length !== expected.length || !crypto.subtle.timingSafeEqual(actual, expected)) {
-    return new Response(null, { status: 401 });
-  }
+  if (!authorizedSender(request, env)) return new Response(null, { status: 401 });
 
   const body = await request.json().catch(() => null);
   const yesterday = shiftDate(dateFormatter.format(new Date()), -1);
@@ -140,7 +149,7 @@ async function receiveBoilerReading(request, env) {
   }
 
   try {
-    await env.BOILER_READINGS.put(`boiler:${body.day}`, JSON.stringify(body.kwh), { expirationTtl: 7 * 86400 });
+    await env.BOILER_READINGS.put(`boiler:${body.day}`, JSON.stringify(body.kwh));
   } catch {
     return new Response(null, { status: 503 });
   }
@@ -158,28 +167,87 @@ async function readBoilerReading(day, env) {
   }
 }
 
-export async function runDaily(env, instant, request = fetch, beforeDelivery = () => {}) {
-  if (!env.MOJ_ELEKTRO_METER || !env.MOJ_ELEKTRO_TOKEN || !env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) {
-    throw new Error('Manjka nastavitev za Moj Elektro ali Telegram.');
-  }
+async function collectDaily(env, instant, request) {
+  if (!env.MOJ_ELEKTRO_METER || !env.MOJ_ELEKTRO_TOKEN) throw new Error('Manjka nastavitev za Moj Elektro.');
   const day = shiftDate(dateFormatter.format(instant), -1);
   const [current, previous, boilerKwh] = await Promise.all([
     fetchDay(day, env, request),
     fetchDay(yearAgo(day), env, request).catch(() => null),
     readBoilerReading(day, env),
   ]);
-  beforeDelivery();
-  let response;
-  try {
-    response = await request(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: report(current, previous, boilerKwh) }),
-      redirect: 'manual', signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    throw new Error('Povezava do Telegrama ni uspela.');
+  if (env.BOILER_READINGS && current.count === current.expected) {
+    const { kwh, amount, costLabel } = current;
+    const previousKwh = previous?.count === previous?.expected && previous?.kwh > 0 ? previous.kwh : null;
+    await env.BOILER_READINGS.put(`daily:${day}`, JSON.stringify({ kwh, amount, costLabel, previousKwh }))
+      .catch(() => console.warn('Dnevnega povzetka ni bilo mogoče shraniti.'));
   }
-  if (!response.ok || !(await response.json()).ok) throw new Error(`Telegram HTTP ${response.status}.`);
+  return report(current, previous, boilerKwh);
+}
+
+async function telegram(env, method, data, request = fetch) {
+  if (!env.TELEGRAM_TOKEN) throw new Error('Manjka nastavitev za Telegram.');
+  const response = await request(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/${method}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(data), redirect: 'manual', signal: AbortSignal.timeout(15_000),
+  }).catch(() => { throw new Error('Povezava do Telegrama ni uspela.'); });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.ok) throw new Error(`Telegram HTTP ${response.status}.`);
+  return result.result;
+}
+
+export async function runDaily(env, instant, request = fetch, beforeDelivery = () => {}) {
+  if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) throw new Error('Manjka nastavitev za Telegram.');
+  const text = await collectDaily(env, instant, request);
+  beforeDelivery();
+  await telegram(env, 'sendMessage', { chat_id: env.TELEGRAM_CHAT_ID, text }, request);
+}
+
+async function webhookSecret(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`poraba-webhook:v1:${token}`));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function configureTelegram(request, env) {
+  if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID || !env.TELEGRAM_WEBHOOK_URL) return new Response(null, { status: 404 });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  if (!authorizedSender(request, env)) return new Response(null, { status: 401 });
+  const expected = new URL(env.TELEGRAM_WEBHOOK_URL);
+  if (expected.protocol !== 'https:' || expected.pathname !== '/api/telegram' || new URL(request.url).origin !== expected.origin) {
+    return new Response(null, { status: 403 });
+  }
+  try {
+    const existing = await telegram(env, 'getWebhookInfo', {});
+    if (existing.url && existing.url !== expected.href) return new Response(null, { status: 409 });
+    await telegram(env, 'setWebhook', {
+      url: expected.href, secret_token: await webhookSecret(env.TELEGRAM_TOKEN), allowed_updates: ['message'],
+    });
+    return new Response(null, { status: 204 });
+  } catch {
+    return new Response(null, { status: 502 });
+  }
+}
+
+async function replyWithDailyReport(env, message, instant) {
+  const text = await collectDaily(env, instant, fetch).catch(() => 'Včerajšnja poraba trenutno ni dosegljiva.');
+  await telegram(env, 'sendMessage', {
+    chat_id: env.TELEGRAM_CHAT_ID, text,
+    reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true },
+  }).catch(() => console.warn('Telegram odgovora ni bilo mogoče poslati.'));
+}
+
+async function receiveTelegram(request, env, ctx) {
+  if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID || !env.TELEGRAM_WEBHOOK_URL) return new Response(null, { status: 404 });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  const secret = await webhookSecret(env.TELEGRAM_TOKEN);
+  if (!authorizedSecret(request, 'x-telegram-bot-api-secret-token', secret)) return new Response(null, { status: 401 });
+
+  const message = (await request.json().catch(() => null))?.message;
+  if (String(message?.chat?.id) !== String(env.TELEGRAM_CHAT_ID) || message?.from?.is_bot
+      || !Number.isInteger(message?.message_id) || typeof message?.text !== 'string'
+      || !/^\/poraba(?:@[a-z\d_]+)?\s*$/i.test(message.text)) return new Response(null, { status: 204 });
+
+  ctx.waitUntil(replyWithDailyReport(env, message, new Date()));
+  return new Response(null, { status: 204 });
 }
 
 export function demoPayload(day, multiplier = 1) {
@@ -201,9 +269,11 @@ export function demoReport() {
 }
 
 export default {
-  fetch(request, env) {
+  fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     if (path === '/api/boiler-daily') return receiveBoilerReading(request, env);
+    if (path === '/api/telegram') return receiveTelegram(request, env, ctx);
+    if (path === '/api/telegram-setup') return configureTelegram(request, env);
     if (path !== '/') return new Response('Stran ne obstaja.', { status: 404 });
     return new Response(demoReport(), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
   },
