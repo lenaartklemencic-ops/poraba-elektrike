@@ -27,7 +27,7 @@ Javni naslov Workerja prikaže enako sintetično poročilo kot lokalni demo. Raz
 
 1. Na Cloudflare Workers namesti `worker.mjs` iz konfiguracije `wrangler.jsonc` z `npx wrangler deploy`.
 2. V **Variables and Secrets** dodaj štiri vrednosti kot **Secret**. `MOJ_ELEKTRO_METER` je EIMM merilnega mesta, `MOJ_ELEKTRO_TOKEN` je žeton s portala Moj Elektro, `TELEGRAM_TOKEN` je žeton bota, `TELEGRAM_CHAT_ID` pa identifikator zasebne skupine. Bota dodaj v skupino pred prvim zagonom.
-3. V Cloudflare preveri Cron Triggerja `30 17 * * *` in `30 18 * * *`. Z dvema terminoma UTC in lokalnim pogojem poročilo odpošlje en dnevni termin v obeh sezonskih časih.
+3. Za zagon v Cloudflaru preveri Cron Triggerja `30 17 * * *` in `30 18 * * *`. Z dvema terminoma UTC in lokalnim pogojem poročilo odpošlje en dnevni termin v obeh sezonskih časih. Če urnik teče iz Home Assistanta, uporabi paket iz naslednjega razdelka in nastavi `DAILY_TRIGGER=home-assistant`.
 
 Za dneve od marca do decembra 2026 so v oceni stroška porabe energija, omrežnina za energijo, količinsko odvisne dajatve in DDV. Za ostale datume je prikazana ocena same dobave z DDV po trenutnem rednem ceniku GEN-I. Datumi so brez fiksnih stroškov računa. Pri spremembi cenika posodobi tarifne parametre.
 
@@ -42,6 +42,10 @@ Worker doda poročilu samo veljaven seštevek za isti dan. Odčitki ostanejo v K
 ## Telegram na zahtevo
 
 V produkcijskem Workerju nastavi `TELEGRAM_WEBHOOK_URL` na njegov HTTPS naslov z dodano potjo `/api/telegram`. Na istem naslovu kliči `POST /api/telegram-setup` z glavo `Authorization: Bearer <BOILER_INGEST_TOKEN>` za aktivacijo webhooka. HTTP 204 potrdi nastavitev. HTTP 409 pomeni, da bot že uporablja drug webhook. Bot v obstoječi skupini sprejme ukaz `/poraba` in odgovori s svežim poročilom za včeraj.
+
+### Večerni zagon iz Home Assistanta
+
+Paket `home-assistant/poraba_bojler.yaml` poleg merjenja vključuje overjen klic ob 19.30 po času Europe/Ljubljana. V `secrets.yaml` nastavi `poraba_daily_trigger_url` in `poraba_telegram_setup_url` na produkcijski Worker z dodanima potema `/api/daily-trigger` in `/api/telegram-setup`. Po ponovnem nalaganju YAML lahko akcijo `rest_command.poraba_setup_telegram` ročno izvede skrbnik. Pri nastavitvi `DAILY_TRIGGER=home-assistant` Worker sprejme večerni klic samo ob 19.30, njegov Cron Trigger pa preskoči pošiljanje. Odčitki na dashboardu in ukaz v Telegramu delujejo z že zbranimi podatki tudi med izpadom Home Assistanta.
 
 ## Zasebni dashboard
 
