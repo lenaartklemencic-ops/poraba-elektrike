@@ -209,7 +209,7 @@ export default {
   },
   async scheduled(controller, env) {
     const instant = new Date(controller.scheduledTime);
-    if (clock.format(instant).slice(0, 2) !== '10') return;
+    if (clock.format(instant) !== '19:30') return;
     await runDaily(env, instant, fetch, () => controller.noRetry?.());
   },
 };
