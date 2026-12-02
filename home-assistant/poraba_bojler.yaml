@@ -15,6 +15,20 @@ rest_command:
     content_type: application/json
     payload: "{{ {'day': day, 'kwh': kwh | float} | to_json }}"
 
+  poraba_setup_telegram:
+    url: !secret poraba_telegram_setup_url
+    method: POST
+    timeout: 40
+    headers:
+      authorization: !secret boiler_ingest_authorization
+
+  poraba_send_daily_report:
+    url: !secret poraba_daily_trigger_url
+    method: POST
+    timeout: 40
+    headers:
+      authorization: !secret boiler_ingest_authorization
+
 input_datetime:
   poraba_bojler_zadnja_prekinitev:
     name: Bojler zadnja prekinitev merjenja
@@ -87,3 +101,17 @@ automation:
           count: 3
       - stop: Worker ni potrdil prejema dnevnega odčitka bojlerja.
         error: true
+
+  - id: poraba_telegram_vecerno_porocilo
+    alias: Poraba elektrike – večerno poročilo v Telegramu
+    mode: single
+    triggers:
+      - trigger: time
+        at: "19:30:00"
+    actions:
+      - action: rest_command.poraba_send_daily_report
+        response_variable: delivery
+      - if: "{{ delivery.get('status') not in [204, 404] }}"
+        then:
+          - stop: Worker ni potrdil Telegram poročila.
+            error: true
