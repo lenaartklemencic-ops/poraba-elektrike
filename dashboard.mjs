@@ -151,7 +151,68 @@ function graph(rows, day, range) {
     </div><div class="dates"><span>${label(rows[0].day, shortFormat)}</span><span>${label(rows.at(-1).day, shortFormat)}</span></div>`;
 }
 
-export function renderDashboard(rows, day, yesterday, range) {
+const monthName = new Intl.DateTimeFormat('sl-SI', { month: 'long', timeZone: 'UTC' });
+const shortMonth = new Intl.DateTimeFormat('sl-SI', { month: 'short', timeZone: 'UTC' });
+
+function monthlyRows(value) {
+  if (!Array.isArray(value)) return [];
+  const byMonth = new Map();
+  for (const row of value) {
+    if (!/^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$/.test(row?.month ?? '') || energy(row.kwh) == null) continue;
+    byMonth.set(row.month, { month: row.month, kwh: row.kwh, partial: row.partial === true });
+  }
+  return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+function monthLink(day, range, year, month = '') {
+  return `/?day=${day}&amp;days=${range}&amp;year=${year}${month ? '&amp;month=' + month : ''}#mesecno`;
+}
+
+function monthlyPanel(history, day, range, requestedYear, requestedMonth) {
+  if (!history.length) return '';
+  const years = [...new Set(history.map(row => row.month.slice(0, 4)))].sort().reverse();
+  const year = years.includes(requestedYear) ? requestedYear : years[0];
+  const previousYear = String(Number(year) - 1);
+  const values = new Map(history.map(row => [row.month, row]));
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const month = String(index + 1).padStart(2, '0');
+    const date = `${year}-${month}-01`;
+    return { month, date, current: values.get(`${year}-${month}`), previous: values.get(`${previousYear}-${month}`) };
+  });
+  const selected = months.find(row => row.month === requestedMonth) ?? months.findLast(row => row.current);
+  const current = months.filter(row => row.current);
+  const total = current.reduce((sum, row) => sum + row.current.kwh, 0);
+  const comparable = months.filter(row => row.current && row.previous && !row.current.partial && !row.previous.partial);
+  const lastTotal = comparable.reduce((sum, row) => sum + row.previous.kwh, 0);
+  const comparedTotal = comparable.reduce((sum, row) => sum + row.current.kwh, 0);
+  const max = Math.max(50, ...months.map(row => Math.max(row.current?.kwh ?? 0, row.previous?.kwh ?? 0)));
+  const top = Math.ceil(max / 400) * 400;
+  const previousVisible = months.some(row => row.previous);
+  const describe = row => row ? `${number.format(row.kwh)} kWh${row.partial ? ' (del meseca)' : ''}` : 'Brez podatka';
+  const dateSpan = `${label(history[0].month + '-01', shortMonth)} ${history[0].month.slice(0, 4)} – ${label(history.at(-1).month + '-01', shortMonth)} ${history.at(-1).month.slice(0, 4)}`;
+  return `<section class="history monthly" id="mesecno"><div class="history-head"><div><h2>Mesečna zgodovina</h2>
+  <p class="subline">GEN-I · ${dateSpan}</p></div><nav class="ranges" aria-label="Leto">
+  ${years.map(option => `<a href="${monthLink(day, range, option)}" ${year === option ? 'aria-current="true"' : ''}>${option}</a>`).join('')}</nav></div>
+  <div class="monthly-summary">
+    <p><strong>${number.format(total)} <small>kWh</small></strong><span>Skupaj za ${current.length}/12 mesecev v ${year}</span></p>
+    ${lastTotal > 0 ? `<p><strong>${sign.format(comparedTotal / lastTotal - 1)}</strong><span>Glede na ${previousYear} · ${comparable.length} primerljivih mesecev</span></p>` : ''}
+  </div>
+  <div class="legend monthly-legend"><span>${year}</span>${previousVisible ? `<span>${previousYear}</span>` : ''}</div>
+  <div class="plot monthly-plot"><div class="axis"><span>${number.format(top)} kWh</span><span>${number.format(top / 2)}</span><span>0</span></div>
+  <div class="columns" style="--columns:12">${months.map(row => {
+    const makeBar = (value, css) => value ? `<span class="bar ${css}" style="--height:${100 * value.kwh / top}%"></span>` : '';
+    const description = `${label(row.date, monthName)}: ${year} ${describe(row.current)}${previousVisible ? `, ${previousYear} ${describe(row.previous)}` : ''}`;
+    return `<a class="column month-column ${row.month === selected.month ? 'selected' : ''}" href="${monthLink(day, range, year, row.month)}"
+    title="${safe(description)}" aria-label="${safe(description)}" ${row.month === selected.month ? 'aria-current="date"' : ''}>
+    ${makeBar(row.current, 'current-month')}${makeBar(row.previous, 'past-month')}${!row.current && !row.previous ? '<span class="missing"></span>' : ''}</a>`;
+  }).join('')}</div></div>
+  <div class="month-labels" aria-hidden="true">${months.map(row => `<span>${label(row.date, shortMonth).replace('.', '')}</span>`).join('')}</div>
+  <div class="month-detail"><p><strong>${label(selected.date, monthName)} ${year}</strong><span>${describe(selected.current)}</span></p>
+  ${previousVisible ? `<p><strong>Isti mesec ${previousYear}</strong><span>${describe(selected.previous)}</span></p>` : ''}</div>
+  </section>`;
+}
+
+export function renderDashboard(rows, day, yesterday, range, invoiceHistory = [], year, month) {
   const detail = rows.find(row => row.day === day);
   const previous = detail.previousKwh;
   const difference = detail.kwh != null && previous != null && previous > 0 ? detail.kwh / previous - 1 : null;
@@ -162,18 +223,21 @@ export function renderDashboard(rows, day, yesterday, range) {
 <html lang="sl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Poraba elektrike</title>
 <style>
-:root{color-scheme:light;--paper:#f0f3ea;--ink:#172e25;--muted:#52645a;--line:#cfd8ca;--card:#fafcf6;--green:#265643;--lime:#c0e67a;font-family:system-ui,sans-serif}
-*,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}.wrap{max-width:980px;margin:auto;padding:30px 24px 44px}h1,h2,p{margin:0}a{color:inherit}a:focus-visible,button:focus-visible{outline:2px solid #153f71;outline-offset:3px}.links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.logout{margin:0}.logout button{font:inherit;color:var(--muted);background:transparent;border:0;padding:7px 3px;cursor:pointer}
-.top{display:flex;justify-content:space-between;align-items:center;gap:15px;padding-bottom:24px;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:.92rem}.bolt{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--green);color:var(--lime);font-size:21px}.today{font-size:.92rem;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 11px}
-.hero{padding:27px 0 23px}.hero h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;letter-spacing:-.07em}.hero p{margin-top:8px;color:var(--muted)}
-.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric{padding:14px 14px 13px;border:1px solid var(--line);border-radius:13px;background:var(--card)}.metric h2{font-size:.86rem;font-weight:650}.value{margin:9px 0 3px;font-size:clamp(1.45rem,5vw,2.4rem);font-weight:680;line-height:1.15;letter-spacing:-.06em;white-space:nowrap;font-variant-numeric:tabular-nums}.value span{font-size:.85rem;letter-spacing:0;font-weight:550}.hint{min-height:1.2em;color:var(--muted);font-size:.77rem;line-height:1.3}.primary{background:var(--green);color:#fff;border-color:var(--green)}.primary .hint{color:#dce7dc}
-.history{margin-top:15px;background:var(--card);padding:17px 16px 14px;border:1px solid var(--line);border-radius:13px}.history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.history h2{font-size:1.15rem;letter-spacing:-.03em}.ranges{display:flex;gap:3px;padding:3px;border-radius:9px;background:var(--paper);font-size:.83rem}.ranges a{padding:5px 8px;border-radius:6px;text-decoration:none}.ranges [aria-current]{background:var(--green);color:#fff}.legend{display:flex;align-items:center;gap:12px;margin:12px 0 4px;flex-wrap:wrap;color:var(--muted);font-size:.78rem}.legend span::before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px;background:var(--green)}.legend span:nth-child(2)::before{background:var(--lime);border:1px solid #a3bc6a}.legend span:nth-child(3)::before{background:var(--line)}
-.plot{display:grid;grid-template-columns:46px minmax(0,1fr);height:clamp(136px,32vw,230px)}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:.7rem;color:var(--muted);font-variant-numeric:tabular-nums}.columns{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));gap:2px;border-block:1px solid var(--line);background:linear-gradient(to bottom,transparent calc(50% - .5px),var(--line) calc(50% - .5px),var(--line) calc(50% + .5px),transparent calc(50% + .5px));align-items:stretch}.column{display:flex;align-items:end;justify-content:center;padding:0 12%;border-radius:2px 2px 0 0}.column:hover,.column.selected{background:#e2eadc}.bar{position:relative;display:block;width:100%;height:var(--height);min-height:3px;background:var(--green);border-radius:3px 3px 0 0;overflow:hidden}.bar:after{content:'';position:absolute;inset:auto 0 0;height:var(--boiler);background:var(--lime)}.bar.boiler-only{background:var(--lime)}.missing{height:3px;width:100%;background:var(--line)}.dates{display:flex;justify-content:space-between;margin:5px 0 0 46px;font-size:.73rem;color:var(--muted)}.foot{color:var(--muted);font-size:.8rem;margin-top:12px}
-@media(max-width:620px){.wrap{padding:18px 13px 22px}.top{padding-bottom:14px}.hero{padding:18px 0 15px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric{padding:11px 10px}.history{margin-top:10px;padding:12px 9px 10px}.axis,.plot{grid-template-columns:38px minmax(0,1fr)}.dates{margin-left:38px}.columns{gap:1px}.column{padding:0 8%}}
+:root{color-scheme:light;--paper:#edf0fa;--ink:#17243f;--muted:#516078;--line:#d6dff0;--card:#fff;--green:#3160e8;--lime:#a8e837;--past:#a685f0;font-family:"Segoe UI",system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 80% -4%,#e0e6ff,transparent 58%),var(--paper)}.wrap{max-width:1060px;margin:auto;padding:32px 26px 52px}h1,h2,p{margin:0}a{color:inherit}a:focus-visible,button:focus-visible{outline:2px solid #2649aa;outline-offset:3px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:20px}.brand{display:flex;align-items:center;gap:10px;font-weight:720;font-size:1rem}.bolt{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:#233b94;color:#ddff8e;font-size:24px}.links{display:flex;align-items:center;gap:9px;justify-content:flex-end;flex-wrap:wrap}.today{font-size:.87rem;font-weight:620;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:11px;padding:8px 11px}.logout{margin:0}.logout button{font:inherit;font-size:.86rem;color:var(--muted);background:transparent;border:0;padding:7px 3px;cursor:pointer}
+.hero{position:relative;isolation:isolate;overflow:hidden;padding:32px max(20px,4vw) 36px;background:linear-gradient(115deg,#182753 4%,#283fb5 64%,#4c38af);color:white;border-radius:23px;margin-bottom:15px;box-shadow:0 12px 30px #33369731}.hero::after{content:'';position:absolute;z-index:-1;inset:-165% -5% -130% 36%;transform:rotate(-18deg);background:repeating-radial-gradient(ellipse at 85% 50%,transparent 0 17px,#8d91fe56 18px 20px,transparent 21px 31px);mask-image:linear-gradient(90deg,transparent 5%,black 60%);pointer-events:none}.hero h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;letter-spacing:-.07em}.hero p{margin-top:11px;color:#e1e7ff;font-size:.95rem}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{position:relative;overflow:hidden;padding:14px 14px 13px;border:1px solid var(--line);border-radius:15px;background:var(--card);box-shadow:0 5px 16px #2c41870b}.metric::after{content:'';position:absolute;inset:0 auto 0 0;width:4px;background:#7692f3}.metric:nth-child(2)::after{background:#7dbe17}.metric:nth-child(3)::after{background:#f1a82d}.metric:nth-child(4)::after{background:#9a78e2}.metric h2{font-size:.86rem;font-weight:700}.value{margin:9px 0 3px;font-size:clamp(1.45rem,5vw,2.4rem);font-weight:710;line-height:1.15;letter-spacing:-.06em;white-space:nowrap;font-variant-numeric:tabular-nums}.value span{font-size:.85rem;letter-spacing:0;font-weight:600}.hint{min-height:1.2em;color:var(--muted);font-size:.76rem;line-height:1.3}.primary{background:#e5edff;border-color:#cddcff}
+.history{margin-top:16px;background:var(--card);padding:19px;border:1px solid var(--line);border-radius:17px;box-shadow:0 8px 24px #2c41870d}.history-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.history h2{font-size:1.25rem;letter-spacing:-.035em}.subline{font-size:.8rem;color:var(--muted);margin:3px 0 0}.ranges{display:flex;gap:3px;padding:4px;border-radius:10px;background:#edf1fb;font-size:.83rem}.ranges a{padding:5px 8px;border-radius:7px;text-decoration:none;font-weight:630}.ranges [aria-current]{background:#263e9d;color:#fff}.legend{display:flex;align-items:center;gap:12px;margin:12px 0 6px;flex-wrap:wrap;color:var(--muted);font-size:.77rem}.legend span::before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:3px;background:var(--green)}.legend span:nth-child(2)::before{background:var(--lime);border:1px solid #79a53e}.legend span:nth-child(3)::before{background:var(--line)}
+.plot{display:grid;grid-template-columns:49px minmax(0,1fr);height:clamp(132px,31vw,222px)}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:.7rem;color:var(--muted);font-variant-numeric:tabular-nums}.columns{display:grid;grid-template-columns:repeat(var(--columns),minmax(0,1fr));gap:2px;border-block:1px solid var(--line);background:linear-gradient(to bottom,transparent calc(50% - .5px),var(--line) calc(50% - .5px),var(--line) calc(50% + .5px),transparent calc(50% + .5px));align-items:stretch}.column{display:flex;align-items:end;justify-content:center;padding:0 12%;border-radius:4px 4px 0 0}.column:hover,.column.selected{background:#e8edff}.bar{position:relative;display:block;width:100%;height:var(--height);min-height:3px;background:linear-gradient(#6f8aff,var(--green));border-radius:4px 4px 0 0;overflow:hidden}.bar:after{content:'';position:absolute;inset:auto 0 0;height:var(--boiler,0%);background:var(--lime)}.bar.boiler-only{background:var(--lime)}.missing{height:3px;width:100%;background:var(--line)}.dates{display:flex;justify-content:space-between;margin:5px 0 0 49px;font-size:.73rem;color:var(--muted)}.foot{color:var(--muted);font-size:.8rem;margin-top:12px}
+.monthly-summary{display:flex;align-items:stretch;gap:9px;flex-wrap:wrap;margin:15px 0 12px}.monthly-summary p{flex:1 1 165px;display:grid;gap:1px;padding:10px 12px;border-radius:11px;background:#eef2ff}.monthly-summary p:nth-child(2){background:#f2ecff}.monthly-summary strong{font-size:1.6rem;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.monthly-summary small{font-size:.85rem;letter-spacing:0}.monthly-summary span,.month-detail span{font-size:.78rem;color:var(--muted)}.monthly-plot{height:clamp(150px,35vw,248px);grid-template-columns:57px minmax(0,1fr)}.monthly-legend span:nth-child(2)::before{background:var(--past);border:0}.month-column{gap:2px;padding:0 9%}.month-column .bar{max-width:26px}.past-month{background:linear-gradient(#c0aaff,var(--past))}.month-labels{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));text-align:center;margin:5px 0 14px 57px;font-size:clamp(.53rem,1.8vw,.74rem);color:var(--muted)}.month-detail{display:flex;gap:12px 24px;flex-wrap:wrap;background:#f2f5fc;border-radius:10px;padding:10px 12px}.month-detail p{display:grid;gap:3px}.month-detail strong{font-size:.84rem;text-transform:capitalize}.history{scroll-margin-top:12px}
+@media(min-width:621px){.hero .jump{position:absolute;right:26px;bottom:18px}}.jump{display:inline-block;margin-top:12px;color:#f5f8ff;text-decoration:none;font-weight:650;font-size:.83rem;border:1px solid #aebafa7a;background:#23358e88;padding:7px 10px;border-radius:9px}
+@media(prefers-reduced-motion:no-preference){.bar{animation:appear .38s cubic-bezier(.15,.55,.3,1) both;transform-origin:bottom}@keyframes appear{from{transform:scaleY(.5);opacity:.5}to{transform:scaleY(1);opacity:1}}}
+@media(max-width:620px){.wrap{padding:16px 13px 24px}.top{padding-bottom:13px}.hero{padding:22px 18px;border-radius:17px;margin-bottom:10px}.hero::after{left:32%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric{padding:11px 10px 11px 13px}.history{margin-top:10px;padding:12px 9px 10px}.plot{grid-template-columns:39px minmax(0,1fr)}.dates{margin-left:39px}.columns{gap:1px}.column{padding:0 7%}.monthly-plot{grid-template-columns:43px minmax(0,1fr)}.month-labels{margin-left:43px}.month-column{gap:1px}}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
 <div class="links"><a class="today" href="${link(yesterday, range)}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
-<section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p></section>
+<section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p>${invoiceHistory.length ? '<a class="jump" href="#mesecno">Mesečna zgodovina ↓</a>' : ''}</section>
 <section class="metrics" aria-label="Povzetek dneva">
 ${metric('Skupaj', detail.kwh == null ? null : number.format(detail.kwh), 'kWh', detail.kwh == null ? 'Odčitek še ni na voljo' : 'Celotno stanovanje', 'primary')}
 ${metric('Bojler', detail.boiler == null ? null : number.format(detail.boiler), 'kWh', share ? share + ' skupne porabe' : detail.boiler == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice')}
@@ -185,7 +249,8 @@ ${metric('Glede na lani', difference == null ? null : sign.format(difference), '
 <a href="${link(day, 30)}" ${range === 30 ? 'aria-current="true"' : ''}>30 dni</a></nav></div>
 <div class="legend"><span>Skupaj</span><span>Bojler</span><span>Manjkajoči odčitek</span></div>
 ${graph(rows, day, range)}
-</section><p class="foot">Tapni dan v grafu za podrobnosti. Zgodovina se dopolnjuje z novimi odčitki.</p></main></body></html>`;
+</section><p class="foot">Dotakni se stolpca za odčitek posameznega dne.</p>
+${monthlyPanel(invoiceHistory, day, range, year, month)}</main></body></html>`;
 }
 
 function response(body, status = 200) {
@@ -206,6 +271,7 @@ export default {
     const day = days.includes(requested) ? requested : yesterday;
     const range = url.searchParams.get('days') === '7' && days.indexOf(day) < 7 ? 7 : 30;
     try {
+      const invoiceHistory = env.BOILER_READINGS.get('history:monthly', 'json').then(monthlyRows).catch(() => []);
       const rows = await Promise.all(days.slice(0, range).reverse().map(async date => {
         const [record, boiler] = await Promise.all([
           env.BOILER_READINGS.get(`daily:${date}`, 'json'),
@@ -214,7 +280,7 @@ export default {
         return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler), amount: energy(record?.amount),
           costLabel: typeof record?.costLabel === 'string' ? record.costLabel : null, previousKwh: energy(record?.previousKwh) };
       }));
-      return response(renderDashboard(rows, day, yesterday, range));
+      return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month')));
     } catch {
       return response('Odčitki trenutno niso dosegljivi. Poskusi znova čez nekaj časa.', 503);
     }
