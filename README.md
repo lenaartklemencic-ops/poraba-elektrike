@@ -49,7 +49,7 @@ Paket `home-assistant/poraba_bojler.yaml` poleg merjenja vključuje overjen klic
 
 ## Zasebni dashboard
 
-Namesti `dashboard.mjs` kot ločen Worker in poveži isti Workers KV kot `BOILER_READINGS`. Za ta Worker vključi Cloudflare Access na vseh njegovih naslovih in omeji prijavo na dovoljena e‑poštna naslova. Dashboard brez preverjene prijave zavrne dostop, njegovi odgovori pa se ne predpomnijo. Poročila v Telegramu shranijo popolne dnevne seštevke v isti KV. Na grafu so manjkajoči dnevi označeni. Zgodovina se dopolnjuje s prvimi odčitki po namestitvi.
+Namesti `dashboard.mjs` kot ločen Worker in poveži isti Workers KV kot `BOILER_READINGS`. V tem Workerju kot produkcijski Secret nastavi `DASHBOARD_PASSWORD` z dolgim naključnim geslom. Dashboard po prijavi izda podpisan sedemdnevni piškotek. Podatki brez prijave niso dostopni, odgovori pa se ne predpomnijo. Poročila v Telegramu shranijo popolne dnevne seštevke v isti KV. Na grafu so manjkajoči dnevi označeni. Zgodovina se dopolnjuje s prvimi odčitki po namestitvi.
 
 ## Viri
 
