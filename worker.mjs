@@ -235,6 +235,20 @@ async function replyWithDailyReport(env, message, instant) {
   }).catch(() => console.warn('Telegram odgovora ni bilo mogoče poslati.'));
 }
 
+async function receiveDailyTrigger(request, env) {
+  if (env.DAILY_TRIGGER !== 'home-assistant') return new Response(null, { status: 404 });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+  if (!authorizedSender(request, env)) return new Response(null, { status: 401 });
+  const instant = new Date();
+  if (clock.format(instant) !== '19:30') return new Response(null, { status: 409 });
+  try {
+    await runDaily(env, instant);
+    return new Response(null, { status: 204 });
+  } catch {
+    return new Response(null, { status: 502 });
+  }
+}
+
 async function receiveTelegram(request, env, ctx) {
   if (!env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID || !env.TELEGRAM_WEBHOOK_URL) return new Response(null, { status: 404 });
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
@@ -274,12 +288,13 @@ export default {
     if (path === '/api/boiler-daily') return receiveBoilerReading(request, env);
     if (path === '/api/telegram') return receiveTelegram(request, env, ctx);
     if (path === '/api/telegram-setup') return configureTelegram(request, env);
+    if (path === '/api/daily-trigger') return receiveDailyTrigger(request, env);
     if (path !== '/') return new Response('Stran ne obstaja.', { status: 404 });
     return new Response(demoReport(), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
   },
   async scheduled(controller, env) {
     const instant = new Date(controller.scheduledTime);
-    if (clock.format(instant) !== '19:30') return;
+    if (env.DAILY_TRIGGER === 'home-assistant' || clock.format(instant) !== '19:30') return;
     await runDaily(env, instant, fetch, () => controller.noRetry?.());
   },
 };
