@@ -21,13 +21,13 @@ flowchart LR
     S --> C[Primerjava z istim datumom lani]
 ```
 
-Javni naslov Workerja prikaže enako sintetično poročilo kot lokalni demo. Razporejeni zagon pripravi včerajšnji povzetek okoli 10.00 po ljubljanskem času. Odčitki Moj Elektro lahko prispejo pozneje.
+Javni naslov Workerja prikaže enako sintetično poročilo kot lokalni demo. Razporejeni zagon pripravi včerajšnji povzetek okoli 19.30 po ljubljanskem času. Odčitki Moj Elektro lahko prispejo pozneje.
 
 ## Nastavitev
 
 1. Na Cloudflare Workers namesti `worker.mjs` iz konfiguracije `wrangler.jsonc` z `npx wrangler deploy`.
 2. V **Variables and Secrets** dodaj štiri vrednosti kot **Secret**. `MOJ_ELEKTRO_METER` je EIMM merilnega mesta, `MOJ_ELEKTRO_TOKEN` je žeton s portala Moj Elektro, `TELEGRAM_TOKEN` je žeton bota, `TELEGRAM_CHAT_ID` pa identifikator zasebne skupine. Bota dodaj v skupino pred prvim zagonom.
-3. V Cloudflare preveri Cron Trigger `0 8,9 * * *`. Z dvema urama UTC in lokalnim pogojem poročilo odpošlje en dnevni termin v obeh sezonskih časih.
+3. V Cloudflare preveri Cron Triggerja `30 17 * * *` in `30 18 * * *`. Z dvema terminoma UTC in lokalnim pogojem poročilo odpošlje en dnevni termin v obeh sezonskih časih.
 
 Za dneve od marca do decembra 2026 so v oceni stroška porabe energija, omrežnina za energijo, količinsko odvisne dajatve in DDV. Za ostale datume je prikazana ocena same dobave z DDV po trenutnem rednem ceniku GEN-I. Datumi so brez fiksnih stroškov računa. Pri spremembi cenika posodobi tarifne parametre.
 
@@ -35,7 +35,7 @@ Za dneve od marca do decembra 2026 so v oceni stroška porabe energija, omrežni
 
 1. Workerju dodaj zaseben Workers KV namespace pod imenom `BOILER_READINGS` in neodvisen naključni žeton `BOILER_INGEST_TOKEN` kot **Secret**.
 2. V Home Assistantu izberi preverjen dnevni seštevek v kWh. Če vtičnica poroča moč v W, najprej izračunaj energijo s pomočnikom Integral in nato uporabi Utility Meter z dnevnim ciklom. Uporabi samo končana obdobja s popolnim zajemom.
-3. Po polnoči in dovolj zgodaj pred poročilom ob 10.00 prek HTTPS pošlji `POST /api/boiler-daily` z glavo `Authorization: Bearer <žeton>` in telesom `{"day":"YYYY-MM-DD","kwh":2.4}`. Datum je včerajšnji datum po času Europe/Ljubljana. Številka v primeru je sintetična. Uspešen sprejem vrne HTTP 204. Ponovitev z istim datumom posodobi obstoječi odčitek.
+3. Po polnoči in dovolj zgodaj pred poročilom ob 19.30 prek HTTPS pošlji `POST /api/boiler-daily` z glavo `Authorization: Bearer <žeton>` in telesom `{"day":"YYYY-MM-DD","kwh":2.4}`. Datum je včerajšnji datum po času Europe/Ljubljana. Številka v primeru je sintetična. Uspešen sprejem vrne HTTP 204. Ponovitev z istim datumom posodobi obstoječi odčitek.
 
 Worker doda poročilu samo veljaven seštevek za isti dan. Odčitek se po sedmih dneh samodejno izbriše iz KV. Ob manjkajočem odčitku se poročilo o skupni porabi še vedno pošlje. Javni demo uporablja sintetične podatke.
 
