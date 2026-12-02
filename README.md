@@ -37,7 +37,15 @@ Za dneve od marca do decembra 2026 so v oceni stroška porabe energija, omrežni
 2. V Home Assistantu izberi preverjen dnevni seštevek v kWh. Če vtičnica poroča moč v W, najprej izračunaj energijo s pomočnikom Integral in nato uporabi Utility Meter z dnevnim ciklom. Uporabi samo končana obdobja s popolnim zajemom.
 3. Po polnoči in dovolj zgodaj pred poročilom ob 19.30 prek HTTPS pošlji `POST /api/boiler-daily` z glavo `Authorization: Bearer <žeton>` in telesom `{"day":"YYYY-MM-DD","kwh":2.4}`. Datum je včerajšnji datum po času Europe/Ljubljana. Številka v primeru je sintetična. Uspešen sprejem vrne HTTP 204. Ponovitev z istim datumom posodobi obstoječi odčitek.
 
-Worker doda poročilu samo veljaven seštevek za isti dan. Odčitek se po sedmih dneh samodejno izbriše iz KV. Ob manjkajočem odčitku se poročilo o skupni porabi še vedno pošlje. Javni demo uporablja sintetične podatke.
+Worker doda poročilu samo veljaven seštevek za isti dan. Odčitki ostanejo v KV za zgodovino na zasebnem dashboardu. Ob manjkajočem odčitku se poročilo o skupni porabi še vedno pošlje. Javni demo uporablja sintetične podatke.
+
+## Telegram na zahtevo
+
+V produkcijskem Workerju nastavi `TELEGRAM_WEBHOOK_URL` na njegov HTTPS naslov z dodano potjo `/api/telegram`. Na istem naslovu kliči `POST /api/telegram-setup` z glavo `Authorization: Bearer <BOILER_INGEST_TOKEN>` za aktivacijo webhooka. HTTP 204 potrdi nastavitev. HTTP 409 pomeni, da bot že uporablja drug webhook. Bot v obstoječi skupini sprejme ukaz `/poraba` in odgovori s svežim poročilom za včeraj.
+
+## Zasebni dashboard
+
+Namesti `dashboard.mjs` kot ločen Worker in poveži isti Workers KV kot `BOILER_READINGS`. Za ta Worker vključi Cloudflare Access na vseh njegovih naslovih in omeji prijavo na dovoljena e‑poštna naslova. Dashboard brez preverjene prijave zavrne dostop, njegovi odgovori pa se ne predpomnijo. Poročila v Telegramu shranijo popolne dnevne seštevke v isti KV. Na grafu so manjkajoči dnevi označeni. Zgodovina se dopolnjuje s prvimi odčitki po namestitvi.
 
 ## Viri
 
