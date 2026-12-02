@@ -12,6 +12,80 @@ const headers = {
   'referrer-policy': 'no-referrer',
 };
 
+const cookieName = '__Host-poraba';
+const sessionDuration = 7 * 86400;
+const encoder = new TextEncoder();
+const cookieOptions = 'Path=/; Secure; HttpOnly; SameSite=Strict';
+
+async function cookieKey(env) {
+  const subject = encoder.encode('poraba-session:v1:' + env.DASHBOARD_PASSWORD);
+  const bytes = await crypto.subtle.digest('SHA-256', subject);
+  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+function hex(bytes) {
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function newCookie(env, origin, now) {
+  const expires = now + sessionDuration;
+  const signature = await crypto.subtle.sign('HMAC', await cookieKey(env), encoder.encode(`${origin}|${expires}`));
+  return `${cookieName}=${expires}.${hex(signature)}; Max-Age=${sessionDuration}; ${cookieOptions}`;
+}
+
+async function hasSession(request, env, origin, now) {
+  const value = request.headers.get('cookie')?.split(';').map(part => part.trim())
+    .find(part => part.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
+  const match = /^(\d{10})\.([a-f0-9]{64})$/.exec(value ?? '');
+  if (!match) return false;
+  const expires = Number(match[1]);
+  if (expires <= now || expires > now + sessionDuration) return false;
+  const signature = Uint8Array.from(match[2].match(/../g), byte => Number.parseInt(byte, 16));
+  return crypto.subtle.verify('HMAC', await cookieKey(env), signature, encoder.encode(`${origin}|${expires}`));
+}
+
+async function passwordMatches(supplied, expected) {
+  if (typeof supplied !== 'string' || supplied.length > 256) return false;
+  const [a, b] = await Promise.all([supplied, expected].map(value => crypto.subtle.digest('SHA-256', encoder.encode(value))));
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function loginPage(invalid = false) {
+  const html = `<!doctype html><html lang="sl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prijava · Poraba elektrike</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;min-height:100vh;min-height:100svh;place-items:center;padding:20px;background:#f0f3ea;color:#172e25;font-family:system-ui,sans-serif}
+main{width:min(100%,400px);background:#fafcf6;border:1px solid #cfd8ca;border-radius:16px;padding:24px}h1{margin:0 0 7px;letter-spacing:-.05em}p{margin:0 0 20px;color:#52645a}label{display:block;font-weight:650;font-size:.95rem}input,button{width:100%;margin-top:8px;min-height:44px;font:inherit;border-radius:8px}input{padding:9px 10px;border:1px solid #809184;background:#fff}button{border:0;background:#265643;color:#fff;font-weight:650;cursor:pointer;margin-top:12px}.error{color:#8e2522;margin:10px 0 0}
+</style></head><body><main><h1>Poraba elektrike</h1><p>Zasebni pregled vajine porabe.</p>
+<form action="/prijava" method="post"><label for="password">Geslo</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+${invalid ? '<p class="error" role="alert">Geslo ni pravilno.</p>' : ''}
+<button type="submit">Prijava</button></form></main></body></html>`;
+  return new Response(html, { status: invalid ? 401 : 200, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } });
+}
+
+function redirect(cookie) {
+  return new Response(null, { status: 303, headers: { ...headers, location: '/', 'set-cookie': cookie } });
+}
+
+async function authenticate(request, env, url) {
+  if (typeof env.DASHBOARD_PASSWORD !== 'string' || env.DASHBOARD_PASSWORD.length < 20) return response('Prijava še ni nastavljena.', 503);
+  const now = Math.floor(Date.now() / 1000);
+
+  if (url.pathname === '/prijava' || url.pathname === '/odjava') {
+    if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return response('Zahteva ni dovoljena.', 403);
+    if (url.pathname === '/odjava') return redirect(`${cookieName}=; Max-Age=0; ${cookieOptions}`);
+    const size = Number(request.headers.get('content-length'));
+    if (!size || size > 4096 || !request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) return response('Zahteva ni veljavna.', 400);
+    const body = await request.text();
+    const password = new URLSearchParams(body).get('password');
+    return await passwordMatches(password, env.DASHBOARD_PASSWORD)
+      ? redirect(await newCookie(env, url.origin, now))
+      : loginPage(true);
+  }
+
+  return (await hasSession(request, env, url.origin, now)) ? null : loginPage();
+}
+
 function before(day, days) {
   const utc = new Date(day + 'T00:00:00Z');
   utc.setUTCDate(utc.getUTCDate() - days);
@@ -73,7 +147,7 @@ export function renderDashboard(rows, day, yesterday, range) {
 <title>Poraba elektrike</title>
 <style>
 :root{color-scheme:light;--paper:#f0f3ea;--ink:#172e25;--muted:#52645a;--line:#cfd8ca;--card:#fafcf6;--green:#265643;--lime:#c0e67a;font-family:system-ui,sans-serif}
-*,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}.wrap{max-width:980px;margin:auto;padding:30px 24px 44px}h1,h2,p{margin:0}a{color:inherit}a:focus-visible{outline:2px solid #153f71;outline-offset:3px}
+*,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}.wrap{max-width:980px;margin:auto;padding:30px 24px 44px}h1,h2,p{margin:0}a{color:inherit}a:focus-visible,button:focus-visible{outline:2px solid #153f71;outline-offset:3px}.links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.logout{margin:0}.logout button{font:inherit;color:var(--muted);background:transparent;border:0;padding:7px 3px;cursor:pointer}
 .top{display:flex;justify-content:space-between;align-items:center;gap:15px;padding-bottom:24px;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:.92rem}.bolt{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--green);color:var(--lime);font-size:21px}.today{font-size:.92rem;text-decoration:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 11px}
 .hero{padding:27px 0 23px}.hero h1{font-size:clamp(2rem,7vw,3.8rem);line-height:1.04;letter-spacing:-.07em}.hero p{margin-top:8px;color:var(--muted)}
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.metric{padding:14px 14px 13px;border:1px solid var(--line);border-radius:13px;background:var(--card)}.metric h2{font-size:.86rem;font-weight:650}.value{margin:9px 0 3px;font-size:clamp(1.45rem,5vw,2.4rem);font-weight:680;line-height:1.15;letter-spacing:-.06em;white-space:nowrap;font-variant-numeric:tabular-nums}.value span{font-size:.85rem;letter-spacing:0;font-weight:550}.hint{min-height:1.2em;color:var(--muted);font-size:.77rem;line-height:1.3}.primary{background:var(--green);color:#fff;border-color:var(--green)}.primary .hint{color:#dce7dc}
@@ -82,7 +156,7 @@ export function renderDashboard(rows, day, yesterday, range) {
 @media(max-width:620px){.wrap{padding:18px 13px 22px}.top{padding-bottom:14px}.hero{padding:18px 0 15px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric{padding:11px 10px}.history{margin-top:10px;padding:12px 9px 10px}.axis,.plot{grid-template-columns:38px minmax(0,1fr)}.dates{margin-left:38px}.columns{gap:1px}.column{padding:0 8%}}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
-<a class="today" href="${link(yesterday, range)}">Prikaži včeraj</a></header>
+<div class="links"><a class="today" href="${link(yesterday, range)}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
 <section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p></section>
 <section class="metrics" aria-label="Povzetek dneva">
 ${metric('Skupaj', detail.kwh == null ? null : number.format(detail.kwh), 'kWh', detail.kwh == null ? 'Odčitek še ni na voljo' : 'Celotno stanovanje', 'primary')}
@@ -103,9 +177,10 @@ function response(body, status = 200) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
-    if (!ctx?.access || !(await ctx.access.getIdentity())?.email) return response('Za ogled se prijavi.', 403);
+  async fetch(request, env) {
     const url = new URL(request.url);
+    const authentication = await authenticate(request, env, url);
+    if (authentication) return authentication;
     if (url.pathname !== '/' || request.method !== 'GET') return response('Stran ne obstaja.', 404);
     if (!env.BOILER_READINGS) return response('Shramba odčitkov še ni povezana.', 503);
 
