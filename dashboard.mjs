@@ -9,7 +9,7 @@ const headers = {
   'cache-control': 'private, no-store',
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
+  'referrer-policy': 'same-origin',
 };
 
 const cookieName = '__Host-poraba';
@@ -72,11 +72,27 @@ async function authenticate(request, env, url) {
   const now = Math.floor(Date.now() / 1000);
 
   if (url.pathname === '/prijava' || url.pathname === '/odjava') {
-    if (request.method !== 'POST' || request.headers.get('origin') !== url.origin) return response('Zahteva ni dovoljena.', 403);
+    const origin = request.headers.get('origin');
+    const fromSameOrigin = origin === url.origin
+      || ((origin == null || origin === 'null') && request.headers.get('sec-fetch-site') === 'same-origin');
+    if (request.method !== 'POST' || !fromSameOrigin) return response('Zahteva ni dovoljena.', 403);
     if (url.pathname === '/odjava') return redirect(`${cookieName}=; Max-Age=0; ${cookieOptions}`);
     const size = Number(request.headers.get('content-length'));
-    if (!size || size > 4096 || !request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) return response('Zahteva ni veljavna.', 400);
-    const body = await request.text();
+    if (size > 4096 || !request.body || !request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')) return response('Zahteva ni veljavna.', 400);
+    const reader = request.body.getReader();
+    const bytes = new Uint8Array(4096);
+    let offset = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.length > bytes.length) {
+        await reader.cancel();
+        return response('Zahteva ni veljavna.', 400);
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    const body = new TextDecoder().decode(bytes.subarray(0, offset));
     const password = new URLSearchParams(body).get('password');
     return await passwordMatches(password, env.DASHBOARD_PASSWORD)
       ? redirect(await newCookie(env, url.origin, now))
