@@ -212,7 +212,7 @@ function monthlyPanel(history, day, range, requestedYear, requestedMonth) {
   </section>`;
 }
 
-export function renderDashboard(rows, day, yesterday, range, invoiceHistory = [], year, month) {
+export function renderDashboard(rows, day, yesterday, range, invoiceHistory = [], year, month, meterStatus = '') {
   const detail = rows.find(row => row.day === day);
   const previous = detail.previousKwh;
   const difference = detail.kwh != null && previous != null && previous > 0 ? detail.kwh / previous - 1 : null;
@@ -222,6 +222,7 @@ export function renderDashboard(rows, day, yesterday, range, invoiceHistory = []
   return `<!doctype html>
 <html lang="sl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Poraba elektrike</title>
+${day === yesterday ? '<meta http-equiv="refresh" content="900">' : ''}
 <style>
 :root{color-scheme:light;--paper:#edf0fa;--ink:#17243f;--muted:#516078;--line:#d6dff0;--card:#fff;--green:#3160e8;--lime:#a8e837;--past:#a685f0;font-family:"Segoe UI",system-ui,sans-serif}
 *,*::before,*::after{box-sizing:border-box}body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 80% -4%,#e0e6ff,transparent 58%),var(--paper)}.wrap{max-width:1060px;margin:auto;padding:32px 26px 52px}h1,h2,p{margin:0}a{color:inherit}a:focus-visible,button:focus-visible{outline:2px solid #2649aa;outline-offset:3px}
@@ -236,10 +237,10 @@ export function renderDashboard(rows, day, yesterday, range, invoiceHistory = []
 @media(max-width:620px){.wrap{padding:16px 13px 24px}.top{padding-bottom:13px}.hero{padding:22px 18px;border-radius:17px;margin-bottom:10px}.hero::after{left:32%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric{padding:11px 10px 11px 13px}.history{margin-top:10px;padding:12px 9px 10px}.plot{grid-template-columns:39px minmax(0,1fr)}.dates{margin-left:39px}.columns{gap:1px}.column{padding:0 7%}.monthly-plot{grid-template-columns:43px minmax(0,1fr)}.month-labels{margin-left:43px}.month-column{gap:1px}}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
-<div class="links"><a class="today" href="${link(yesterday, range)}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
+<div class="links"><a class="today" href="/?days=${range}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
 <section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p>${invoiceHistory.length ? '<a class="jump" href="#mesecno">Mesečna zgodovina ↓</a>' : ''}</section>
 <section class="metrics" aria-label="Povzetek dneva">
-${metric('Skupaj', detail.kwh == null ? null : number.format(detail.kwh), 'kWh', detail.kwh == null ? 'Odčitek še ni na voljo' : 'Celotno stanovanje', 'primary')}
+${metric('Skupaj', detail.kwh == null ? null : number.format(detail.kwh), 'kWh', detail.kwh == null ? safe(meterStatus || 'Odčitek še ni na voljo') : 'Celotno stanovanje', 'primary')}
 ${metric('Bojler', detail.boiler == null ? null : number.format(detail.boiler), 'kWh', share ? share + ' skupne porabe' : detail.boiler == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice')}
 ${metric('Ocena stroška', detail.amount == null ? null : euros.format(detail.amount), '', detail.costLabel ? safe(detail.costLabel) : 'Podatek še ni na voljo')}
 ${metric('Glede na lani', difference == null ? null : sign.format(difference), '', previous == null ? 'Podatek še ni na voljo' : `${number.format(previous)} kWh na isti datum`)}
@@ -255,6 +256,27 @@ ${monthlyPanel(invoiceHistory, day, range, year, month)}</main></body></html>`;
 
 function response(body, status = 200) {
   return new Response(body, { status, headers: { ...headers, 'content-type': status === 200 ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' } });
+}
+
+async function refreshYesterday(row, readings) {
+  try {
+    const result = await readings.yesterday();
+    if (result?.day === row.day) {
+      if (energy(result.record?.kwh) != null) {
+        row.kwh = result.record.kwh;
+        row.amount = energy(result.record.amount);
+        row.previousKwh = energy(result.record.previousKwh);
+        row.costLabel = typeof result.record.costLabel === 'string' ? result.record.costLabel : null;
+        return '';
+      }
+      if (Number.isInteger(result.count) && Number.isInteger(result.expected) && result.count >= 0 && result.count < result.expected) {
+        return `Moj Elektro je objavil ${result.count}/${result.expected} odčitkov. Ponovno preverjanje čez 15 min.`;
+      }
+    }
+  } catch {
+    console.warn('Osvežitev odčitkov Moj Elektro ni uspela.');
+  }
+  return 'Osvežitev trenutno ni uspela. Ponovni poskus čez 15 min.';
 }
 
 export default {
@@ -280,7 +302,10 @@ export default {
         return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler), amount: energy(record?.amount),
           costLabel: typeof record?.costLabel === 'string' ? record.costLabel : null, previousKwh: energy(record?.previousKwh) };
       }));
-      return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month')));
+      const selected = rows.find(row => row.day === day);
+      const meterStatus = day === yesterday && selected.kwh == null
+        ? await refreshYesterday(selected, env.DAILY_READINGS) : '';
+      return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month'), meterStatus));
     } catch {
       return response('Odčitki trenutno niso dosegljivi. Poskusi znova čez nekaj časa.', 503);
     }

@@ -25,7 +25,7 @@ Javni naslov Workerja prikaže enako sintetično poročilo kot lokalni demo. Raz
 
 ## Nastavitev
 
-1. Na Cloudflare Workers namesti `worker.mjs` iz konfiguracije `wrangler.jsonc` z `npx wrangler deploy`.
+1. Na Cloudflare Workers namesti glavni Worker z vstopno datoteko `entrypoint.mjs`. Pred objavo z Wranglerjem v konfiguracijo vključi obstoječe povezave in nastavitve Workerja.
 2. V **Variables and Secrets** dodaj štiri vrednosti kot **Secret**. `MOJ_ELEKTRO_METER` je EIMM merilnega mesta, `MOJ_ELEKTRO_TOKEN` je žeton s portala Moj Elektro, `TELEGRAM_TOKEN` je žeton bota, `TELEGRAM_CHAT_ID` pa identifikator zasebne skupine. Bota dodaj v skupino pred prvim zagonom.
 3. Za zagon v Cloudflaru preveri Cron Triggerja `30 17 * * *` in `30 18 * * *`. Z dvema terminoma UTC in lokalnim pogojem poročilo odpošlje en dnevni termin v obeh sezonskih časih. Če urnik teče iz Home Assistanta, uporabi paket iz naslednjega razdelka in nastavi `DAILY_TRIGGER=home-assistant`.
 
@@ -48,6 +48,8 @@ V produkcijskem Workerju nastavi `TELEGRAM_WEBHOOK_URL` na njegov HTTPS naslov z
 Paket `home-assistant/poraba_bojler.yaml` poleg merjenja vključuje overjen klic ob 19.30 po času Europe/Ljubljana. V `secrets.yaml` nastavi `poraba_daily_trigger_url` in `poraba_telegram_setup_url` na produkcijski Worker z dodanima potema `/api/daily-trigger` in `/api/telegram-setup`. Po ponovnem nalaganju YAML lahko akcijo `rest_command.poraba_setup_telegram` ročno izvede skrbnik. Pri nastavitvi `DAILY_TRIGGER=home-assistant` Worker sprejme večerni klic samo ob 19.30, njegov Cron Trigger pa preskoči pošiljanje. Odčitki na dashboardu in ukaz v Telegramu delujejo z že zbranimi podatki tudi med izpadom Home Assistanta.
 
 ## Zasebni dashboard
+
+Za samodejno osveževanje dashboard Workerju dodaj zasebno povezavo Service Binding z imenom `DAILY_READINGS` in ciljem `poraba-elektrike` (privzeta vstopna točka). Ob prijavljenem obisku dashboard sam pridobi manjkajoč včerajšnji seštevek. Odprti pogled za včeraj se osveži vsakih 15 minut. Če vir še zbira odčitke, prikaže število objavljenih intervalov. Pošiljanje večernega poročila poteka ločeno.
 
 Namesti `dashboard.mjs` kot ločen Worker in poveži isti Workers KV kot `BOILER_READINGS`. V tem Workerju kot produkcijski Secret nastavi `DASHBOARD_PASSWORD` z dolgim naključnim geslom. Dashboard po prijavi izda podpisan sedemdnevni piškotek. Podatki brez prijave niso dostopni, odgovori pa se ne predpomnijo. Poročila v Telegramu shranijo popolne dnevne seštevke v isti KV. Na grafu so manjkajoči dnevi označeni. Zgodovina se dopolnjuje s prvimi odčitki po namestitvi.
 

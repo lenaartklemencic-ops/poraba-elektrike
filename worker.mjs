@@ -167,20 +167,33 @@ async function readBoilerReading(day, env) {
   }
 }
 
-async function collectDaily(env, instant, request) {
+async function loadMeterDay(env, instant, request) {
   if (!env.MOJ_ELEKTRO_METER || !env.MOJ_ELEKTRO_TOKEN) throw new Error('Manjka nastavitev za Moj Elektro.');
   const day = shiftDate(dateFormatter.format(instant), -1);
-  const [current, previous, boilerKwh] = await Promise.all([
+  const [current, previous] = await Promise.all([
     fetchDay(day, env, request),
     fetchDay(yearAgo(day), env, request).catch(() => null),
-    readBoilerReading(day, env),
   ]);
-  if (env.BOILER_READINGS && current.count === current.expected) {
-    const { kwh, amount, costLabel } = current;
-    const previousKwh = previous?.count === previous?.expected && previous?.kwh > 0 ? previous.kwh : null;
-    await env.BOILER_READINGS.put(`daily:${day}`, JSON.stringify({ kwh, amount, costLabel, previousKwh }))
+  if (current.count !== current.expected) return { current, previous, record: null };
+  const { kwh, amount, costLabel } = current;
+  const previousKwh = previous?.count === previous?.expected && previous?.kwh > 0 ? previous.kwh : null;
+  const record = { kwh, amount, costLabel, previousKwh };
+  if (env.BOILER_READINGS) {
+    await env.BOILER_READINGS.put(`daily:${day}`, JSON.stringify(record))
       .catch(() => console.warn('Dnevnega povzetka ni bilo mogoče shraniti.'));
   }
+  return { current, previous, record };
+}
+
+export async function readDashboardYesterday(env, instant = new Date(), request = fetch) {
+  const { current, record } = await loadMeterDay(env, instant, request);
+  const { day, count, expected } = current;
+  return record ? { day, record } : { day, count, expected };
+}
+
+async function collectDaily(env, instant, request) {
+  const { current, previous } = await loadMeterDay(env, instant, request);
+  const boilerKwh = await readBoilerReading(current.day, env);
   return report(current, previous, boilerKwh);
 }
 
