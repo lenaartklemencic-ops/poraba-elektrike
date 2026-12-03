@@ -1,6 +1,6 @@
 {
   "name": "poraba-elektrike",
-  "main": "entrypoint.mjs",
+  "main": "worker.mjs",
   "compatibility_date": "2026-11-28",
   "triggers": { "crons": ["30 17 * * *", "30 18 * * *"] }
 }

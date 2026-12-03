@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { timingSafeEqual } from 'node:crypto';
 import dashboard from './dashboard.mjs';
-import { demoPayload, readDashboardYesterday } from './worker.mjs';
+import worker, { demoPayload, readDashboardYesterday } from './worker.mjs';
+const refreshToken = 'synthetic-refresh-token';
 
 const origin = 'https://dashboard.example.test';
 const instant = new Date('2026-12-03T08:30:00Z');
@@ -25,8 +26,13 @@ function dashboardEnv(t, yesterdayResult, initial) {
   t.mock.timers.enable({ apis: ['Date'], now: instant });
   return {
     DASHBOARD_PASSWORD: 'synthetic-password-for-local-tests',
+    DASHBOARD_REFRESH_TOKEN: refreshToken,
     BOILER_READINGS: memoryKv(initial),
-    DAILY_READINGS: { yesterday: t.mock.fn(yesterdayResult) },
+    DAILY_READINGS: { fetch: t.mock.fn(async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/dashboard-yesterday');
+      assert.equal(new Headers(options.headers).get('authorization'), 'Bearer ' + refreshToken);
+      return Response.json(await yesterdayResult());
+    }) },
   };
 }
 
@@ -51,7 +57,7 @@ const retry = /<meta\b(?=[^>]*http-equiv=["']?refresh\b)(?=[^>]*content=["']?900
 test('a private dashboard visit shows fresh totals before they propagate through KV', async t => {
   const env = dashboardEnv(t, async () => ({ day: yesterday, record: archived }), { ['boiler:' + yesterday]: 2.5 });
   const html = await openDashboard(t, env);
-  assert.equal(env.DAILY_READINGS.yesterday.mock.callCount(), 1);
+  assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 1);
   assert.match(html, /21,75/);
   assert.match(html, /3,42/);
   assert.match(html, /2,5/);
@@ -62,7 +68,7 @@ test('visitors on the login screen cannot trigger household data collection', as
   const page = await dashboard.fetch(new Request(origin), env);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /action="\/prijava"/);
-  assert.equal(env.DAILY_READINGS.yesterday.mock.callCount(), 0);
+  assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 0);
 });
 
 test('an archived zero-consumption day is complete and avoids querying the meter', async t => {
@@ -70,7 +76,7 @@ test('an archived zero-consumption day is complete and avoids querying the meter
     ['daily:' + yesterday]: { ...archived, kwh: 0, amount: 0 },
   });
   const html = await openDashboard(t, env);
-  assert.equal(env.DAILY_READINGS.yesterday.mock.callCount(), 0);
+  assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 0);
   assert.match(html, /0 <span>kWh<\/span>/);
   assert.match(html, retry);
 });
@@ -78,7 +84,7 @@ test('an archived zero-consumption day is complete and avoids querying the meter
 test('browsing another day leaves the live source alone', async t => {
   const env = dashboardEnv(t, () => assert.fail('Unexpected call'));
   const html = await openDashboard(t, env, '?day=2026-12-01');
-  assert.equal(env.DAILY_READINGS.yesterday.mock.callCount(), 0);
+  assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 0);
   assert.doesNotMatch(html, retry);
 });
 
@@ -89,7 +95,7 @@ for (const [description, binding] of [
   test('the dashboard retries after ' + description + ' and preserves available boiler data', async t => {
     const env = dashboardEnv(t, binding, { ['boiler:' + yesterday]: 2.5 });
     const html = await openDashboard(t, env);
-    assert.equal(env.DAILY_READINGS.yesterday.mock.callCount(), 1);
+    assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 1);
     assert.match(html, retry);
     assert.match(html, /2,5/);
     assert.equal(env.BOILER_READINGS.entries.has('daily:' + yesterday), false);
@@ -103,6 +109,13 @@ function meterEnv() {
     BOILER_READINGS: memoryKv(),
   };
 }
+
+test('the meter route does not return private data without the refresh token', async () => {
+  const url = 'https://worker.example.test/api/dashboard-yesterday';
+  const env = { ...meterEnv(), DASHBOARD_REFRESH_TOKEN: refreshToken };
+  assert.equal((await worker.fetch(new Request(url), env)).status, 401);
+  assert.equal((await worker.fetch(new Request(url, { method: 'POST' }), env)).status, 405);
+});
 
 test('reading for the dashboard archives a complete record without Telegram credentials or delivery', async () => {
   const env = meterEnv();

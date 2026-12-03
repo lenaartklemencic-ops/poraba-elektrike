@@ -258,9 +258,15 @@ function response(body, status = 200) {
   return new Response(body, { status, headers: { ...headers, 'content-type': status === 200 ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' } });
 }
 
-async function refreshYesterday(row, readings) {
+async function refreshYesterday(row, env) {
   try {
-    const result = await readings.yesterday();
+    const token = env.DASHBOARD_REFRESH_TOKEN;
+    if (!token || !env.DAILY_READINGS) return 'Osvežitev odčitkov še ni povezana.';
+    const response = await env.DAILY_READINGS.fetch('https://internal/api/dashboard-yesterday', {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('Dnevni odčitek ni na voljo.');
+    const result = await response.json();
     if (result?.day === row.day) {
       if (energy(result.record?.kwh) != null) {
         row.kwh = result.record.kwh;
@@ -304,7 +310,7 @@ export default {
       }));
       const selected = rows.find(row => row.day === day);
       const meterStatus = day === yesterday && selected.kwh == null
-        ? await refreshYesterday(selected, env.DAILY_READINGS) : '';
+        ? await refreshYesterday(selected, env) : '';
       return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month'), meterStatus));
     } catch {
       return response('Odčitki trenutno niso dosegljivi. Poskusi znova čez nekaj časa.', 503);

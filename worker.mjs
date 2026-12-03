@@ -295,12 +295,27 @@ export function demoReport() {
   return `DEMO · Sintetični podatki\n\n${report(current, previous)}`;
 }
 
+async function receiveDashboardReadings(request, env) {
+  if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+  const token = env?.DASHBOARD_REFRESH_TOKEN;
+  if (!token || !authorizedSecret(request, 'authorization', `Bearer ${token}`)) {
+    return new Response(null, { status: 401 });
+  }
+  const headers = { 'cache-control': 'no-store' };
+  try {
+    return Response.json(await readDashboardYesterday(env), { headers });
+  } catch {
+    return new Response(null, { status: 502, headers });
+  }
+}
+
 export default {
   fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
     if (path === '/api/boiler-daily') return receiveBoilerReading(request, env);
     if (path === '/api/telegram') return receiveTelegram(request, env, ctx);
     if (path === '/api/telegram-setup') return configureTelegram(request, env);
+    if (path === '/api/dashboard-yesterday') return receiveDashboardReadings(request, env);
     if (path === '/api/daily-trigger') return receiveDailyTrigger(request, env);
     if (path !== '/') return new Response('Stran ne obstaja.', { status: 404 });
     return new Response(demoReport(), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
