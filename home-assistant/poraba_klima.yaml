@@ -1,0 +1,102 @@
+# Include as a second Home Assistant package alongside poraba_bojler.yaml.
+# climate_power_entity must be the plugged-in Klima device's sensor in W.
+
+sensor:
+  - platform: integration
+    source: !secret climate_power_entity
+    name: Klima Energija
+    unique_id: poraba_klima_energija
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 4
+    max_sub_interval:
+      minutes: 1
+
+utility_meter:
+  klima_dnevna_poraba:
+    source: sensor.klima_energija
+    cycle: daily
+    periodically_resetting: false
+
+input_datetime:
+  poraba_klima_zadnja_prekinitev:
+    name: Klima zadnja prekinitev merjenja
+    has_date: true
+    has_time: false
+
+rest_command:
+  poraba_send_climate_reading:
+    url: !secret climate_daily_url
+    method: POST
+    headers:
+      authorization: !secret boiler_ingest_authorization
+    content_type: application/json
+    payload: "{{ {'day': day, 'kwh': kwh | float} | to_json }}"
+
+automation:
+  - id: poraba_klima_prekinitev_merjenja
+    alias: Klima - evidentiraj prekinitev merjenja
+    mode: queued
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: !secret climate_power_entity
+        to:
+          - unavailable
+          - unknown
+      - trigger: state
+        entity_id: !secret climate_power_entity
+        from:
+          - unavailable
+          - unknown
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.poraba_klima_zadnja_prekinitev
+        data:
+          date: "{{ now().date().isoformat() }}"
+
+  - id: poraba_klima_poslji_dnevno_porabo
+    alias: Klima - pošlji dnevno porabo Workerju
+    mode: single
+    variables:
+      power_entity: !secret climate_power_entity
+      daily_entity: sensor.klima_dnevna_poraba
+      day: "{{ (now().date() - timedelta(days=1)).isoformat() }}"
+      last_interruption: "{{ states('input_datetime.poraba_klima_zadnja_prekinitev') }}"
+      last_reset: "{{ state_attr(daily_entity, 'last_reset') }}"
+      kwh: "{{ state_attr(daily_entity, 'last_period') }}"
+    triggers:
+      - trigger: time
+        at: "07:30:00"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set interruption = as_datetime(last_interruption, none) %}
+          {% set reset = as_datetime(last_reset, none) %}
+          {{ interruption is not none and interruption.date().isoformat() < day
+             and reset is not none and as_local(reset).date() == now().date()
+             and is_number(states(power_entity)) and is_number(states(daily_entity))
+             and is_number(kwh) and kwh | float >= 0 }}
+    actions:
+      - repeat:
+          sequence:
+            - variables:
+                ingest: {}
+            - action: rest_command.poraba_send_climate_reading
+              data:
+                day: "{{ day }}"
+                kwh: "{{ kwh | float }}"
+              response_variable: ingest
+              continue_on_error: true
+            - if: "{{ ingest.get('status') == 204 }}"
+              then:
+                - stop: Worker je prejel dnevni odčitek klime.
+            - if: "{{ repeat.index < 3 }}"
+              then:
+                - delay: "00:01:00"
+          count: 3
+      - stop: Worker ni potrdil prejema dnevnega odčitka klime.
+        error: true

@@ -86,12 +86,15 @@ export function summarize(day, payload) {
     costLabel: day >= '2026-03-01' && day <= '2026-12-31' ? 'Ocenjeni strošek porabe' : 'Ocenjeni strošek dobave' };
 }
 
-export function report(current, previous, boilerKwh) {
-  const boilerLine = boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh)} kWh.`;
+export function report(current, previous, boilerKwh, climateKwh) {
+  const applianceLines = [
+    boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh)} kWh.`,
+    climateKwh == null ? null : `Klima: ${number.format(climateKwh)} kWh.`,
+  ].filter(Boolean);
   const day = dateLabel.format(new Date(`${current.day}T00:00:00Z`));
   const headline = `⚡ Poraba elektrike · ${day}`;
   if (current.count !== current.expected) {
-    return `${headline}\nMoj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.${boilerLine ? `\n${boilerLine}` : ''}`;
+    return [headline, `Moj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.`, ...applianceLines].join('\n');
   }
   const peakTime = clock.format(current.peak.time);
   const comparison = previous?.count === previous?.expected && previous?.kwh > 0
@@ -99,7 +102,7 @@ export function report(current, previous, boilerKwh) {
   return [headline,
     `${number.format(current.kwh)} kWh · ${current.costLabel.toLowerCase()} ${euro.format(current.amount)}`,
     comparison,
-    boilerLine,
+    ...applianceLines,
     `Najvišja 15-minutna moč: ${number.format(current.peak.kwh * 4)} kW ob ${peakTime}.`,
     current.estimated ? `${current.estimated} odčitkov ima oznako kakovosti pri viru.` : null,
   ].filter(Boolean).join('\n');
@@ -136,7 +139,7 @@ function authorizedSender(request, env) {
   return env.BOILER_INGEST_TOKEN && authorizedSecret(request, 'authorization', `Bearer ${env.BOILER_INGEST_TOKEN}`);
 }
 
-async function receiveBoilerReading(request, env) {
+async function receiveApplianceReading(request, env, appliance) {
   if (!env?.BOILER_READINGS || !env?.BOILER_INGEST_TOKEN) return new Response(null, { status: 404 });
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 
@@ -149,20 +152,20 @@ async function receiveBoilerReading(request, env) {
   }
 
   try {
-    await env.BOILER_READINGS.put(`boiler:${body.day}`, JSON.stringify(body.kwh));
+    await env.BOILER_READINGS.put(`${appliance}:${body.day}`, JSON.stringify(body.kwh));
   } catch {
     return new Response(null, { status: 503 });
   }
   return new Response(null, { status: 204 });
 }
 
-async function readBoilerReading(day, env) {
+async function readApplianceReading(day, env, appliance) {
   if (!env.BOILER_READINGS || !env.BOILER_INGEST_TOKEN) return null;
   try {
-    const value = await env.BOILER_READINGS.get(`boiler:${day}`, 'json');
+    const value = await env.BOILER_READINGS.get(`${appliance}:${day}`, 'json');
     return isEnergyReading(value) ? value : null;
   } catch {
-    console.warn('Dnevni odčitek bojlerja ni dosegljiv.');
+    console.warn(`Dnevni odčitek naprave ni dosegljiv (${appliance}).`);
     return null;
   }
 }
@@ -193,8 +196,11 @@ export async function readDashboardYesterday(env, instant = new Date(), request 
 
 async function collectDaily(env, instant, request) {
   const { current, previous } = await loadMeterDay(env, instant, request);
-  const boilerKwh = await readBoilerReading(current.day, env);
-  return report(current, previous, boilerKwh);
+  const [boilerKwh, climateKwh] = await Promise.all([
+    readApplianceReading(current.day, env, 'boiler'),
+    readApplianceReading(current.day, env, 'climate'),
+  ]);
+  return report(current, previous, boilerKwh, climateKwh);
 }
 
 async function telegram(env, method, data, request = fetch) {
@@ -312,7 +318,8 @@ async function receiveDashboardReadings(request, env) {
 export default {
   fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;
-    if (path === '/api/boiler-daily') return receiveBoilerReading(request, env);
+    if (path === '/api/boiler-daily') return receiveApplianceReading(request, env, 'boiler');
+    if (path === '/api/climate-daily') return receiveApplianceReading(request, env, 'climate');
     if (path === '/api/telegram') return receiveTelegram(request, env, ctx);
     if (path === '/api/telegram-setup') return configureTelegram(request, env);
     if (path === '/api/dashboard-yesterday') return receiveDashboardReadings(request, env);

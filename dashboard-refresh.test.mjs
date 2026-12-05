@@ -55,12 +55,16 @@ async function openDashboard(t, env, query = '') {
 const retry = /<meta\b(?=[^>]*http-equiv=["']?refresh\b)(?=[^>]*content=["']?900\b)[^>]*>/i;
 
 test('a private dashboard visit shows fresh totals before they propagate through KV', async t => {
-  const env = dashboardEnv(t, async () => ({ day: yesterday, record: archived }), { ['boiler:' + yesterday]: 2.5 });
+  const env = dashboardEnv(t, async () => ({ day: yesterday, record: archived }), {
+    ['boiler:' + yesterday]: 2.5, ['climate:' + yesterday]: 5.25,
+  });
   const html = await openDashboard(t, env);
   assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 1);
   assert.match(html, /21,75/);
   assert.match(html, /3,42/);
   assert.match(html, /2,5/);
+  assert.match(html, /<h2>Klima<\/h2><p class="value">5,25 <span>kWh<\/span>/);
+  assert.match(html, /bojler 2,5 kWh, klima 5,25 kWh/);
 });
 
 test('visitors on the login screen cannot trigger household data collection', async t => {
@@ -86,6 +90,7 @@ test('browsing another day leaves the live source alone', async t => {
   const html = await openDashboard(t, env, '?day=2026-12-01');
   assert.equal(env.DAILY_READINGS.fetch.mock.callCount(), 0);
   assert.doesNotMatch(html, retry);
+  assert.match(html, /odčitek klime manjka/);
 });
 
 for (const [description, binding] of [

@@ -39,6 +39,12 @@ Za dneve od marca do decembra 2026 so v oceni stroška porabe energija, omrežni
 
 Worker doda poročilu samo veljaven seštevek za isti dan. Odčitki ostanejo v KV za zgodovino na zasebnem dashboardu. Ob manjkajočem odčitku se poročilo o skupni porabi še vedno pošlje. Javni demo uporablja sintetične podatke.
 
+## Odčitek klime iz Home Assistanta
+
+1. V Home Assistantu poišči senzor trenutne moči vtičnice **Klima**. V `secrets.yaml` nastavi `climate_power_entity` na ID tega senzorja v W in `climate_daily_url` na isti Worker z dodano potjo `/api/climate-daily`. Uporabi obstoječi `boiler_ingest_authorization`.
+2. Datoteko [poraba_klima.yaml](home-assistant/poraba_klima.yaml) dodaj poleg datoteke za bojler. V obstoječi blok `homeassistant.packages` dodaj vrstico `poraba_klima: !include poraba_klima.yaml`. Preveri konfiguracijo, ponovno zaženi Home Assistant in preveri entiteti `sensor.klima_energija` in `sensor.klima_dnevna_poraba`.
+3. Objavi `worker.mjs` in `dashboard.mjs` v obstoječa Cloudflare Workerja. HA pošlje prvi popolni dnevni seštevek naslednje jutro ob 07.30. Isti seštevek se pojavi na dashboardu in v Telegram poročilu.
+
 ## Telegram na zahtevo
 
 V produkcijskem Workerju nastavi `TELEGRAM_WEBHOOK_URL` na njegov HTTPS naslov z dodano potjo `/api/telegram`. Na istem naslovu kliči `POST /api/telegram-setup` z glavo `Authorization: Bearer <BOILER_INGEST_TOKEN>` za aktivacijo webhooka. HTTP 204 potrdi nastavitev. HTTP 409 pomeni, da bot že uporablja drug webhook. Bot v obstoječi skupini sprejme ukaz `/poraba` in odgovori s svežim poročilom za včeraj.

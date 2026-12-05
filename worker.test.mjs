@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { timingSafeEqual } from 'node:crypto';
 import worker, { demoPayload, demoReport, report, runDaily, summarize } from './worker.mjs';
 
 test('a day includes the interval ending at midnight and handles both clock changes', () => {
@@ -57,6 +58,52 @@ test('boiler readings are optional and zero remains a valid result', () => {
   assert.match(report(full, null, 0), /Bojler: 0 kWh/);
   assert.doesNotMatch(report(full, null), /Bojler/);
   assert.match(report({ ...full, count: full.count - 1 }, null, 2.4), /Bojler: 2,4 kWh/);
+});
+
+test('climate readings stay separate from the boiler and remain visible with incomplete meter data', () => {
+  const day = '2026-11-12';
+  const full = summarize(day, demoPayload(day));
+  assert.match(report(full, null, 2.5, 6.25), /Bojler: 2,5 kWh\.\nKlima: 6,25 kWh/);
+  assert.doesNotMatch(report(full, null, 2.5), /Klima:/);
+  assert.match(report({ ...full, count: full.count - 1 }, null, null, 0), /Klima: 0 kWh/);
+});
+
+test('a valid climate ingest is archived and included in the Telegram report', async t => {
+  const instant = new Date('2026-12-07T18:30:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: instant });
+  if (!crypto.subtle.timingSafeEqual) {
+    crypto.subtle.timingSafeEqual = (a, b) => timingSafeEqual(Buffer.from(a), Buffer.from(b));
+    t.after(() => { delete crypto.subtle.timingSafeEqual; });
+  }
+  const archive = new Map([['boiler:2026-12-06', '2.5']]);
+  const env = {
+    BOILER_INGEST_TOKEN: 'synthetic-only',
+    BOILER_READINGS: {
+      async put(key, value) { archive.set(key, value); },
+      async get(key) { return JSON.parse(archive.get(key) ?? 'null'); },
+    },
+    MOJ_ELEKTRO_METER: 'demo-meter', MOJ_ELEKTRO_TOKEN: 'synthetic-token',
+    TELEGRAM_TOKEN: 'demo', TELEGRAM_CHAT_ID: '-100000001',
+  };
+  const url = 'https://example.test/api/climate-daily';
+  const submit = (day, token) => worker.fetch(new Request(url, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ day, kwh: 3.75 }),
+  }), env);
+  assert.equal((await submit('2026-12-06', 'wrong-secret!')).status, 401);
+  assert.equal((await submit('2026-12-05', env.BOILER_INGEST_TOKEN)).status, 400);
+  assert.equal((await submit('2026-12-06', env.BOILER_INGEST_TOKEN)).status, 204);
+  assert.equal(archive.get('climate:2026-12-06'), '3.75');
+  assert.equal(archive.get('boiler:2026-12-06'), '2.5');
+  const mock = async (target, options) => {
+    const requestUrl = new URL(target);
+    if (requestUrl.hostname === 'api.telegram.org') {
+      assert.match(JSON.parse(options.body).text, /Bojler: 2,5 kWh\.\nKlima: 3,75 kWh/);
+      return Response.json({ ok: true });
+    }
+    return Response.json(demoPayload(requestUrl.searchParams.get('startTime')));
+  };
+  await runDaily(env, instant, mock);
 });
 
 test('the boiler endpoint is disabled until configured and rejects an unauthenticated write', async () => {
