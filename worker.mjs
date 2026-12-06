@@ -88,8 +88,8 @@ export function summarize(day, payload) {
 
 export function report(current, previous, boilerKwh, climateKwh) {
   const applianceLines = [
-    boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh)} kWh.`,
-    climateKwh == null ? null : `Klima: ${number.format(climateKwh)} kWh.`,
+    boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh?.kwh ?? boilerKwh)} kWh${boilerKwh?.partial ? ' (delen odčitek)' : ''}.`,
+    climateKwh == null ? null : `Klima: ${number.format(climateKwh?.kwh ?? climateKwh)} kWh${climateKwh?.partial ? ' (delen odčitek)' : ''}.`,
   ].filter(Boolean);
   const day = dateLabel.format(new Date(`${current.day}T00:00:00Z`));
   const headline = `⚡ Poraba elektrike · ${day}`;
@@ -152,7 +152,7 @@ async function receiveApplianceReading(request, env, appliance) {
   }
 
   try {
-    await env.BOILER_READINGS.put(`${appliance}:${body.day}`, JSON.stringify(body.kwh));
+    await env.BOILER_READINGS.put(`${appliance}:${body.day}`, JSON.stringify(body.partial === true ? { kwh: body.kwh, partial: true } : body.kwh));
   } catch {
     return new Response(null, { status: 503 });
   }
@@ -163,7 +163,7 @@ async function readApplianceReading(day, env, appliance) {
   if (!env.BOILER_READINGS || !env.BOILER_INGEST_TOKEN) return null;
   try {
     const value = await env.BOILER_READINGS.get(`${appliance}:${day}`, 'json');
-    return isEnergyReading(value) ? value : null;
+    return isEnergyReading(value) || (value?.partial === true && isEnergyReading(value.kwh)) ? value : null;
   } catch {
     console.warn(`Dnevni odčitek naprave ni dosegljiv (${appliance}).`);
     return null;
