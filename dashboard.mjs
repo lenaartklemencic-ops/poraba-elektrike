@@ -8,7 +8,7 @@ const sign = new Intl.NumberFormat('sl-SI', { maximumFractionDigits: 1, signDisp
 const percent = new Intl.NumberFormat('sl-SI', { style: 'percent', maximumFractionDigits: 0 });
 const headers = {
   'cache-control': 'private, no-store',
-  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
 };
@@ -277,6 +277,7 @@ export function renderDashboard(rows, day, yesterday, range, invoiceHistory = []
   return `<!doctype html>
 <html lang="sl"${dark ? ' data-theme="dark"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Poraba elektrike</title>
+<script src="/prikaz.js" defer></script>
 ${day === yesterday ? '<meta http-equiv="refresh" content="900">' : ''}
 <style>
 :root{color-scheme:light;--paper:#edf0fa;--ink:#17243f;--muted:#516078;--line:#d6dff0;--card:#fff;--green:#3160e8;--lime:#a8e837;--teal:#24bba8;--past:#a685f0;font-family:"Segoe UI",system-ui,sans-serif}
@@ -384,9 +385,78 @@ async function refreshYesterday(row, env) {
   return 'Osvežitev trenutno ni uspela. Ponovni poskus čez 15 min.';
 }
 
+const dashboardScript = `const root = document.querySelector('main.wrap');
+if (root) {
+  let pending;
+  async function navigate(url, { form, control, push = true } = {}) {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    try {
+      const result = await fetch(url, {
+        signal: request.signal,
+        ...(form ? { method: 'POST', body: new FormData(form, control) } : {}),
+      });
+      const page = new DOMParser().parseFromString(await result.text(), 'text/html');
+      const next = page.querySelector('main.wrap');
+      if (request.signal.aborted) return;
+      if (!result.ok || !next) {
+        if (result.redirected && result.ok) location.assign(result.url);
+        return;
+      }
+      const top = window.scrollY;
+      const archive = root.querySelector('details.archive');
+      if (archive?.open && next.querySelector('details.archive')) next.querySelector('details.archive').open = true;
+      const nav = control?.closest('nav')?.getAttribute('aria-label');
+      const label = control?.textContent.trim();
+      const appliance = control?.getAttribute('aria-label');
+      const refresh = document.head.querySelector('meta[http-equiv="refresh"]');
+      const nextRefresh = page.head.querySelector('meta[http-equiv="refresh"]');
+      if (refresh && !nextRefresh) refresh.remove();
+      if (!refresh && nextRefresh) document.head.append(nextRefresh);
+      const theme = page.documentElement.dataset.theme;
+      if (theme) document.documentElement.dataset.theme = theme;
+      else delete document.documentElement.dataset.theme;
+      root.replaceChildren(...next.childNodes);
+      if (push) {
+        const destination = new URL(result.url);
+        history.pushState(null, '', destination.pathname + destination.search);
+      }
+      const focus = form ? root.querySelector('.theme-footer button') : nav
+        ? [...root.querySelectorAll('nav a')].find(link => link.closest('nav').getAttribute('aria-label') === nav && link.textContent.trim() === label)
+        : appliance ? [...root.querySelectorAll('a[aria-label]')].find(link => link.getAttribute('aria-label') === appliance) : null;
+      focus?.focus({ preventScroll: true });
+      window.scrollTo({ top, behavior: 'instant' });
+    } catch (error) {
+      if (error.name !== 'AbortError') console.warn('Osvežitev prikaza ni uspela.', error);
+    }
+  }
+
+  history.scrollRestoration = 'manual';
+  root.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (link.origin !== location.origin || link.hash !== '#dnevno') return;
+    event.preventDefault();
+    const url = new URL(link.href);
+    url.hash = '';
+    navigate(url, { control: link });
+  });
+  root.addEventListener('submit', event => {
+    if (!event.submitter || !event.target.matches('.theme-footer form')) return;
+    event.preventDefault();
+    navigate(event.target.action, { form: event.target, control: event.submitter, push: false });
+  });
+  window.addEventListener('popstate', () => navigate(location.href, { push: false }));
+}
+`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/prikaz.js' && request.method === 'GET') {
+      return new Response(dashboardScript, { headers: { ...headers, 'content-type': 'text/javascript; charset=utf-8' } });
+    }
     const authentication = await authenticate(request, env, url);
     if (authentication) return authentication;
     if (url.pathname === '/tema' && request.method === 'POST') {
