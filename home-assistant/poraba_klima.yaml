@@ -20,6 +20,11 @@ utility_meter:
     periodically_resetting: false
 
 input_datetime:
+  poraba_klima_zadnji_uspesen_odcitek:
+    name: Klima zadnji uspešen dnevni odčitek
+    has_date: true
+    has_time: false
+
   poraba_klima_zadnja_prekinitev:
     name: Klima zadnja prekinitev merjenja
     has_date: true
@@ -32,7 +37,7 @@ rest_command:
     headers:
       authorization: !secret boiler_ingest_authorization
     content_type: application/json
-    payload: "{{ {'day': day, 'kwh': kwh | float} | to_json }}"
+    payload: "{{ {'day': day, 'kwh': kwh | float, 'partial': partial | default(false) | bool} | to_json }}"
 
 automation:
   - id: poraba_klima_prekinitev_merjenja
@@ -65,19 +70,21 @@ automation:
       power_entity: !secret climate_power_entity
       daily_entity: sensor.klima_dnevna_poraba
       day: "{{ (now().date() - timedelta(days=1)).isoformat() }}"
+      last_sent: "{{ states('input_datetime.poraba_klima_zadnji_uspesen_odcitek') }}"
       last_interruption: "{{ states('input_datetime.poraba_klima_zadnja_prekinitev') }}"
       last_reset: "{{ state_attr(daily_entity, 'last_reset') }}"
       kwh: "{{ state_attr(daily_entity, 'last_period') }}"
     triggers:
-      - trigger: time
-        at: "07:30:00"
+      - trigger: time_pattern
+        minutes: "/15"
     conditions:
+      - condition: time
+        after: "07:29:59"
       - condition: template
         value_template: >-
-          {% set interruption = as_datetime(last_interruption, none) %}
           {% set reset = as_datetime(last_reset, none) %}
-          {{ interruption is not none and interruption.date().isoformat() < day
-             and reset is not none and as_local(reset).date() == now().date()
+          {{ last_sent != day and reset is not none and as_local(reset).date() == now().date()
+             and as_local(reset).hour == 0 and as_local(reset).minute == 0
              and is_number(states(power_entity)) and is_number(states(daily_entity))
              and is_number(kwh) and kwh | float >= 0 }}
     actions:
@@ -89,10 +96,16 @@ automation:
               data:
                 day: "{{ day }}"
                 kwh: "{{ kwh | float }}"
+                partial: "{{ last_interruption in ['unknown', 'unavailable'] or last_interruption >= day }}"
               response_variable: ingest
               continue_on_error: true
             - if: "{{ ingest.get('status') == 204 }}"
               then:
+                - action: input_datetime.set_datetime
+                  target:
+                    entity_id: input_datetime.poraba_klima_zadnji_uspesen_odcitek
+                  data:
+                    date: "{{ day }}"
                 - stop: Worker je prejel dnevni odčitek klime.
             - if: "{{ repeat.index < 3 }}"
               then:
