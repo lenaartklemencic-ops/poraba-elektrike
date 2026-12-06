@@ -180,11 +180,13 @@ function breakdown(row) {
     position = Math.min(100, position + 100 * part.kwh / total);
     return `${part.color} ${from}% ${position}%`;
   });
+  const partial = measured.filter(key => row[`${key}Partial`]).map(key => devices[key]).join(', ');
   const missing = Object.keys(devices).filter(key => row[key] == null).map(key => devices[key]).join(', ');
   return `${start}${note(`${label(row.day)} · ${number.format(total)} kWh skupaj`)}
     <div class="breakdown"><div class="pie" aria-hidden="true" style="background:conic-gradient(${slices.join(',')})"></div>
     <ul>${parts.map(part => `<li><span class="swatch" style="background:${part.color}"></span><strong>${part.name}</strong>
       <span>${number.format(part.kwh)} kWh</span><span>${percent.format(part.kwh / total)}</span></li>`).join('')}</ul></div>
+    ${partial ? note(`Delni odčitki: ${partial}. »Ostalo« lahko vključuje neizmerjeno porabo teh naprav.`) : ''}
     ${missing ? note(`Manjkajoči odčitki: ${missing}. Morebitna poraba je vključena v »Ostalo«.`) : ''}</section>`;
 }
 
@@ -256,7 +258,7 @@ export function renderDashboard(rows, day, yesterday, range, invoiceHistory = []
   const difference = detail.kwh != null && previous != null && previous > 0 ? detail.kwh / previous - 1 : null;
   const applianceMetric = (name, value, style) => {
     const share = detail.kwh > 0 && value != null && value <= detail.kwh ? percent.format(value / detail.kwh) : null;
-    const hint = share ? share + ' skupne porabe' : value == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice';
+    const hint = detail[`${style}Partial`] ? 'Delen odčitek' : share ? share + ' skupne porabe' : value == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice';
     const action = `<a class="metric-link" href="${link(day, range, style)}#dnevno" aria-label="Graf porabe: ${name}">Prikaži graf ↗</a>`;
     return metric(name, value == null ? null : number.format(value), 'kWh', hint, style, action);
   };
@@ -350,7 +352,7 @@ export default {
           env.BOILER_READINGS.get(`boiler:${date}`, 'json'),
           env.BOILER_READINGS.get(`climate:${date}`, 'json'),
         ]);
-        return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler), climate: energy(climate), amount: energy(record?.amount),
+        return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler?.kwh ?? boiler), climate: energy(climate?.kwh ?? climate), boilerPartial: boiler?.partial === true, climatePartial: climate?.partial === true, amount: energy(record?.amount),
           costLabel: typeof record?.costLabel === 'string' ? record.costLabel : null, previousKwh: energy(record?.previousKwh) };
       }));
       const selected = rows.find(row => row.day === day);
