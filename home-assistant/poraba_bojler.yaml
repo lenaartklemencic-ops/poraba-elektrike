@@ -13,7 +13,7 @@ rest_command:
     headers:
       authorization: !secret boiler_ingest_authorization
     content_type: application/json
-    payload: "{{ {'day': day, 'kwh': kwh | float} | to_json }}"
+    payload: "{{ {'day': day, 'kwh': kwh | float, 'partial': partial | default(false) | bool} | to_json }}"
 
   poraba_setup_telegram:
     url: !secret poraba_telegram_setup_url
@@ -83,11 +83,10 @@ automation:
         after: "07:29:59"
       - condition: template
         value_template: >-
-          {% set interruption = as_datetime(last_interruption, none) %}
           {% set reset = as_datetime(last_reset, none) %}
           {{ last_sent != day
-             and interruption is not none and interruption.date().isoformat() < day
              and reset is not none and as_local(reset).date() == now().date()
+             and as_local(reset).hour == 0 and as_local(reset).minute == 0
              and is_number(states(power_entity)) and is_number(states(daily_entity))
              and is_number(kwh) and kwh | float >= 0 }}
     actions:
@@ -99,6 +98,7 @@ automation:
               data:
                 day: "{{ day }}"
                 kwh: "{{ kwh | float }}"
+                partial: "{{ last_interruption in ['unknown', 'unavailable'] or last_interruption >= day }}"
               response_variable: ingest
               continue_on_error: true
             - if: "{{ ingest.get('status') == 204 }}"
