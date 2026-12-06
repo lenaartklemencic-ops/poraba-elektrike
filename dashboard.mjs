@@ -124,8 +124,8 @@ function safe(text) {
 const devices = { boiler: 'Bojler', climate: 'Klima' };
 const deviceColors = { boiler: 'var(--lime)', climate: 'var(--teal)' };
 
-function link(day, range, device) {
-  return `/?day=${day}&amp;days=${range}${device ?`&amp;device=${device}` : ''}`;
+function link(day, range, device, unit) {
+  return `/?day=${day}&amp;days=${range}${device ? `&amp;device=${device}` : ''}${unit === '€' ? '&amp;unit=eur' : ''}`;
 }
 
 function metric(title, value, unit, hint, style = '', action = '') {
@@ -134,33 +134,40 @@ function metric(title, value, unit, hint, style = '', action = '') {
     <p class="hint">${hint}</p>${action}</article>`;
 }
 
-function graph(rows, day, range, device) {
-  const measured = row => (row.boiler ?? 0) + (row.climate ?? 0);
-  const height = row => device ? row[device] ?? 0 : row.kwh ?? measured(row);
-  const max = Math.max(1, ...rows.map(height));
-  const step = Math.max(1, Math.ceil(max / 6));
-  const top = step * 6;
+function chartValue(row, device, unit) {
+  if (unit === 'kWh') return (device ? row[device] : row.kwh) ?? null;
+  if (!device) return row.amount ?? null;
+  if (row[device] == null || row.amount == null || !row.kwh || row[device] > row.kwh) return null;
+  return row.amount * row[device] / row.kwh;
+}
+
+function graph(rows, day, range, device, unit) {
+  const values = rows.map(row => chartValue(row, device, unit));
+  const top = Math.max(1, Math.ceil(Math.max(0, ...values)));
+  const color = device ? deviceColors[device] : 'var(--green)';
   return `<div class="plot">
-    <div class="axis"><span>${top} kWh</span><span>${step * 3}</span><span>0</span></div>
+    <div class="axis"><span>${top} ${unit}</span><span>${number.format(top / 2)}</span><span>0</span></div>
     <div class="columns" style="--columns:${rows.length}">
-    ${rows.map(row => {
-      const shown = height(row);
-      const hasData = device ? row[device] != null : row.kwh != null || row.boiler != null || row.climate != null;
-      const canStack = shown > 0 && measured(row) <= shown;
-      const boilerPercent = canStack ? 100 * (row.boiler ?? 0) / shown : 0;
-      const appliancePercent = canStack ? 100 * measured(row) / shown : 0;
-      const details = device
-        ? `${label(row.day)}, ${hasData ? `${number.format(shown)} kWh` : 'odčitek manjka'}`
-        : [label(row.day), row.kwh == null ? 'skupni odčitek manjka' : `skupaj ${number.format(row.kwh)} kWh`,
-        row.boiler == null ? 'odčitek bojlerja manjka' : `bojler ${number.format(row.boiler)} kWh`,
-        row.climate == null ? 'odčitek klime manjka' : `klima ${number.format(row.climate)} kWh`].join(', ');
-      return `<a class="column ${row.day === day ? 'selected' : ''}" href="${link(row.day, range, device)}#dnevno"
+    ${rows.map((row, index) => {
+      const value = values[index];
+      const summary = `${label(row.day)}, ${value == null ? 'odčitek manjka' : `${number.format(value)} ${unit}`}`;
+      const details = !device && unit === 'kWh'
+        ? `${summary}, ${row.boiler == null ? 'odčitek bojlerja manjka' : `bojler ${number.format(row.boiler)} kWh`}, ${row.climate == null ? 'odčitek klime manjka' : `klima ${number.format(row.climate)} kWh`}`
+        : summary;
+      return `<a class="column ${row.day === day ? 'selected' : ''}" href="${link(row.day, range, device, unit)}#dnevno"
         aria-label="${safe(details)}" title="${safe(details)}" ${row.day === day ? 'aria-current="date"' : ''}>
-        ${!hasData ? '<span class="missing"></span>' : `<span class="bar ${device ? 'device-bar' : 'usage-bar'}"
-          style="${device ? `--device-color:${deviceColors[device]};` : ''}--height:${100 * shown / top}%;--boiler:${boilerPercent}%;--appliances:${appliancePercent}%"></span>`}</a>`;
+        ${value == null ? '<span class="missing"></span>' : `<span class="bar device-bar" style="--device-color:${color};--height:${100 * value / top}%"></span>`}</a>`;
     }).join('')}
-    </div>
-    </div><div class="dates"><span>${label(rows[0].day, shortFormat)}</span><span>${label(rows.at(-1).day, shortFormat)}</span></div>`;
+    </div></div><div class="dates"><span>${label(rows[0].day, shortFormat)}</span><span>${label(rows.at(-1).day, shortFormat)}</span></div>`;
+}
+
+function monthTotal(rows, yesterday) {
+  const available = rows.filter(row => row.kwh != null);
+  const expected = Number(yesterday.slice(-2));
+  if (!available.length) return metric('Ta mesec', null, 'kWh', 'Dnevni odčitki še niso na voljo', 'monthly-total');
+  const kwh = available.reduce((sum, row) => sum + row.kwh, 0);
+  const coverage = available.length === expected ? '' : ` · ${available.length}/${expected} dni z odčitkom`;
+  return metric('Ta mesec', number.format(kwh), 'kWh', `Do ${label(yesterday, shortFormat)}${coverage}`, 'monthly-total');
 }
 
 function breakdown(row) {
@@ -180,13 +187,12 @@ function breakdown(row) {
     position = Math.min(100, position + 100 * part.kwh / total);
     return `${part.color} ${from}% ${position}%`;
   });
-  const partial = measured.filter(key => row[`${key}Partial`]).map(key => devices[key]).join(', ');
   const missing = Object.keys(devices).filter(key => row[key] == null).map(key => devices[key]).join(', ');
   return `${start}${note(`${label(row.day)} · ${number.format(total)} kWh skupaj`)}
     <div class="breakdown"><div class="pie" aria-hidden="true" style="background:conic-gradient(${slices.join(',')})"></div>
     <ul>${parts.map(part => `<li><span class="swatch" style="background:${part.color}"></span><strong>${part.name}</strong>
       <span>${number.format(part.kwh)} kWh</span><span>${percent.format(part.kwh / total)}</span></li>`).join('')}</ul></div>
-    ${partial ? note(`Delni odčitki: ${partial}. »Ostalo« lahko vključuje neizmerjeno porabo teh naprav.`) : ''}
+    
     ${missing ? note(`Manjkajoči odčitki: ${missing}. Morebitna poraba je vključena v »Ostalo«.`) : ''}</section>`;
 }
 
@@ -251,15 +257,16 @@ function monthlyPanel(history, day, range, requestedYear, requestedMonth) {
   </section>`;
 }
 
-export function renderDashboard(rows, day, yesterday, range, invoiceHistory = [], year, month, meterStatus = '', requestedDevice = null) {
+export function renderDashboard(rows, day, yesterday, range, invoiceHistory = [], year, month, meterStatus = '', requestedDevice = null, requestedUnit = null, monthRows = rows.filter(row => row.day.startsWith(yesterday.slice(0, 7)))) {
   const device = Object.hasOwn(devices, requestedDevice) ? requestedDevice : null;
+  const unit = requestedUnit === 'eur' ? '€' : 'kWh';
   const detail = rows.find(row => row.day === day);
   const previous = detail.previousKwh;
   const difference = detail.kwh != null && previous != null && previous > 0 ? detail.kwh / previous - 1 : null;
   const applianceMetric = (name, value, style) => {
     const share = detail.kwh > 0 && value != null && value <= detail.kwh ? percent.format(value / detail.kwh) : null;
-    const hint = detail[`${style}Partial`] ? 'Delen odčitek' : share ? share + ' skupne porabe' : value == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice';
-    const action = `<a class="metric-link" href="${link(day, range, style)}#dnevno" aria-label="Graf porabe: ${name}">Prikaži graf ↗</a>`;
+    const hint = share ? share + ' skupne porabe' : value == null ? 'Odčitek še ni na voljo' : 'Odčitek vtičnice';
+    const action = `<a class="metric-link" href="${link(day, range, style, unit)}#dnevno" aria-label="Graf porabe: ${name}">Prikaži graf ↗</a>`;
     return metric(name, value == null ? null : number.format(value), 'kWh', hint, style, action);
   };
 
@@ -280,24 +287,36 @@ ${day === yesterday ? '<meta http-equiv="refresh" content="900">' : ''}
 @media(prefers-reduced-motion:no-preference){.bar{animation:appear .38s cubic-bezier(.15,.55,.3,1) both;transform-origin:bottom}@keyframes appear{from{transform:scaleY(.5);opacity:.5}to{transform:scaleY(1);opacity:1}}}
 @media(max-width:620px){.wrap{padding:16px 13px 24px}.top{padding-bottom:13px}.hero{padding:22px 18px;border-radius:17px;margin-bottom:10px}.hero::after{left:32%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.metric.primary{grid-column:1/-1}.metric{padding:11px 10px 11px 13px}.history{margin-top:10px;padding:12px 9px 10px}.plot{grid-template-columns:39px minmax(0,1fr)}.dates{margin-left:39px}.columns{gap:1px}.column{padding:0 7%}.monthly-plot{grid-template-columns:43px minmax(0,1fr)}.month-labels{margin-left:43px}.month-column{gap:1px}}
 .metric-link{display:inline-block;margin-top:8px;font-size:.78rem;font-weight:650;color:#2649aa}.metric-link::after{content:'';position:absolute;inset:0}.metric:has(.metric-link):hover,.metric:focus-within{border-color:#7692f3}.device-bar{background:var(--device-color)}.breakdown{display:flex;flex-wrap:wrap;align-items:center;gap:14px 28px;margin:12px 0}.pie{width:clamp(112px,28vw,170px);aspect-ratio:1;border-radius:50%;border:1px solid var(--line)}.breakdown ul{display:grid;gap:7px;min-width:min(100%,240px);padding:0;margin:0;list-style:none}.breakdown li{display:grid;grid-template-columns:12px 1fr auto auto;gap:9px;align-items:center;font-size:.84rem;font-variant-numeric:tabular-nums}.swatch{width:10px;height:10px;border-radius:3px}
+.chart-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.archive{margin-top:16px;color:var(--muted);font-size:.87rem}.archive summary{cursor:pointer}.tip{margin-top:7px;line-height:1.55}.hero{padding-block:20px}.hero h1{font-size:clamp(1.7rem,5vw,2.7rem)}.chart-controls+.subline{margin-bottom:8px}@media(max-width:620px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
-<div class="links"><a class="today" href="/?days=${range}${device ? `&amp;device=${device}` : ''}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
-<section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p>${invoiceHistory.length ? '<a class="jump" href="#mesecno">Mesečna zgodovina ↓</a>' : ''}</section>
+<div class="links"><a class="today" href="#nasveti">Nasveti</a><a class="today" href="/?days=${range}${device ? `&amp;device=${device}` : ''}">Prikaži včeraj</a><form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
+<section class="hero"><h1>${day === yesterday ? 'Včerajšnja poraba' : 'Dnevna poraba'}</h1><p>${label(day)}</p></section>
 <section class="metrics" aria-label="Povzetek dneva">
 ${metric('Skupaj', detail.kwh == null ? null : number.format(detail.kwh), 'kWh', detail.kwh == null ? safe(meterStatus || 'Odčitek še ni na voljo') : 'Celotno stanovanje', 'primary')}
 ${Object.entries(devices).map(([key, name]) => applianceMetric(name, detail[key], key)).join('')}
 ${metric('Ocena stroška', detail.amount == null ? null : euros.format(detail.amount), '', detail.costLabel ? safe(detail.costLabel) : 'Podatek še ni na voljo', 'cost')}
+${monthTotal(monthRows, yesterday)}
 ${metric('Glede na lani', difference == null ? null : sign.format(difference), '', previous == null ? 'Podatek še ni na voljo' : `${number.format(previous)} kWh na isti datum`, 'comparison')}
 </section>
 ${breakdown(detail)}
 <section class="history" id="dnevno"><div class="history-head"><h2>${device ? `Dnevna poraba · ${devices[device]}` : 'Dnevna poraba'}</h2><nav class="ranges" aria-label="Obdobje grafa">
-<a href="${link(day, 7, device)}#dnevno" ${range === 7 ? 'aria-current="true"' : ''}>7 dni</a>
-<a href="${link(day, 30, device)}#dnevno" ${range === 30 ? 'aria-current="true"' : ''}>30 dni</a></nav></div>
-${device ? `<p class="foot"><a href="${link(day, range)}#dnevno">Prikaži skupno porabo</a>${rows.every(row => row[device] == null) ? ' · V tem obdobju še ni odčitkov.' : ''}</p>` : '<div class="legend daily-legend"><span>Skupaj</span><span>Bojler</span><span>Klima</span><span>Manjkajoči odčitek</span></div>'}
-${graph(rows, day, range, device)}
+<a href="${link(day, 7, device, unit)}#dnevno" ${range === 7 ? 'aria-current="true"' : ''}>7 dni</a>
+<a href="${link(day, 30, device, unit)}#dnevno" ${range === 30 ? 'aria-current="true"' : ''}>30 dni</a></nav></div>
+<div class="chart-controls">
+  <nav class="ranges" aria-label="Naprava">${[null, ...Object.keys(devices)].map(key => `<a href="${link(day, range, key, unit)}#dnevno" ${(device ?? null) === key ? 'aria-current="true"' : ''}>${key ? devices[key] : 'Skupaj'}</a>`).join('')}</nav>
+  <nav class="ranges" aria-label="Enota">${['kWh', '€'].map(choice => `<a href="${link(day, range, device, choice)}#dnevno" ${unit === choice ? 'aria-current="true"' : ''}>${choice}</a>`).join('')}</nav>
+</div>
+${device && unit === '€' ? '<p class="subline">Ocena po povprečni ceni kWh za posamezen dan.</p>' : ''}
+${rows.every(row => chartValue(row, device, unit) == null) ? '<p class="subline">V tem obdobju še ni odčitkov.</p>' : ''}
+${graph(rows, day, range, device, unit)}
 </section><p class="foot">Dotakni se stolpca za odčitek posameznega dne.</p>
-${monthlyPanel(invoiceHistory, day, range, year, month)}</main></body></html>`;
+<section class="history" id="nasveti"><h2>Nasveti</h2><p class="tip">${detail.boiler > 0 && detail.boiler >= (detail.climate ?? 0)
+  ? 'Bojler je porabil ' + number.format(detail.boiler) + ' kWh. Ogrevanje vode prestavi v ugodnejši časovni blok, v katerem bo voda še topla, ko jo potrebujeta.'
+  : detail.climate > 0
+    ? 'Klima je porabila ' + number.format(detail.climate) + ' kWh. Urnik nastavi glede na to, kdaj sta doma, in se izogni sočasnemu zagonu klime in bojlerja v dražjem bloku.'
+    : 'Bojler nastavi na ugodnejši časovni blok, ki vama zagotovi toplo vodo ob pravem času. Urnik klime uskladi s tem, kdaj sta doma.'}</p></section>
+${invoiceHistory.length ? `<details class="archive" ${year || month ? 'open' : ''}><summary>Mesečni arhiv</summary>${monthlyPanel(invoiceHistory, day, range, year, month)}</details>` : ''}</main></body></html>`;
 }
 
 function response(body, status = 200) {
@@ -352,13 +371,19 @@ export default {
           env.BOILER_READINGS.get(`boiler:${date}`, 'json'),
           env.BOILER_READINGS.get(`climate:${date}`, 'json'),
         ]);
-        return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler?.kwh ?? boiler), climate: energy(climate?.kwh ?? climate), boilerPartial: boiler?.partial === true, climatePartial: climate?.partial === true, amount: energy(record?.amount),
+        return { day: date, kwh: energy(record?.kwh), boiler: energy(boiler?.kwh ?? boiler), climate: energy(climate?.kwh ?? climate), amount: energy(record?.amount),
           costLabel: typeof record?.costLabel === 'string' ? record.costLabel : null, previousKwh: energy(record?.previousKwh) };
       }));
       const selected = rows.find(row => row.day === day);
       const meterStatus = day === yesterday && selected.kwh == null
         ? await refreshYesterday(selected, env) : '';
-      return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month'), meterStatus, url.searchParams.get('device')));
+      const monthReadings = rows.filter(row => row.day.startsWith(yesterday.slice(0, 7)));
+      const remaining = Array.from({ length: Number(yesterday.slice(-2)) }, (_, offset) => before(yesterday, offset)).slice(range);
+      const older = await Promise.all(remaining.map(async day => {
+        const record = await env.BOILER_READINGS.get(`daily:${day}`, 'json').catch(() => null);
+        return { day, kwh: energy(record?.kwh) };
+      }));
+      return response(renderDashboard(rows, day, yesterday, range, await invoiceHistory, url.searchParams.get('year'), url.searchParams.get('month'), meterStatus, url.searchParams.get('device'), url.searchParams.get('unit'), [...monthReadings, ...older]));
     } catch {
       return response('Odčitki trenutno niso dosegljivi. Poskusi znova čez nekaj časa.', 503);
     }
