@@ -296,18 +296,40 @@ ${day === yesterday ? '<meta http-equiv="refresh" content="900">' : ''}
 :root{--paper:#f6f7fb;--ink:#17243a;--muted:#58667a;--line:#e1e6f0;--green:#365cd8;--lime:#a0d63a;--teal:#24bba8}
 body{background:var(--paper)}.wrap{max-width:880px}.top{padding-bottom:14px}.day-summary{padding:21px 22px 18px;border:1px solid var(--line);border-radius:19px;background:#fff}.day-summary h1{font-size:clamp(1.35rem,4.2vw,2rem);line-height:1.15;letter-spacing:-.04em}.day-date{margin-top:4px;color:var(--muted);font-size:.83rem}.day-values{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:12px 0 5px}.day-values>strong{font-size:clamp(2rem,7.5vw,3.55rem);line-height:1;letter-spacing:-.06em}.day-values>strong span{font-size:.9rem;letter-spacing:0}.day-values>div{text-align:right}.day-values>div strong,.day-values>div small{display:block}.day-values>div strong{font-size:clamp(1.25rem,5vw,2.1rem);letter-spacing:-.04em}.day-values>div small,.comparison-note{color:var(--muted);font-size:.76rem}.comparison-note{margin-top:10px}.device-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.device-strip .metric{padding:11px 26px 10px 13px;box-shadow:none}.device-strip .value{font-size:clamp(1.29rem,5vw,1.8rem);margin:2px 0 0}.device-strip .value span{font-size:.74rem}.device-strip .hint{font-size:.68rem;min-height:0}.device-strip .hint:empty{display:none}.device-strip .metric-link{position:absolute;inset:0;display:block;margin:0;padding:10px 11px;text-align:right}.device-strip .metric-link::after{display:none}.history{box-shadow:none}.chart-panel .plot{grid-template-columns:64px minmax(0,1fr)}.chart-panel .dates{margin-left:64px}.chart-panel .axis span{white-space:nowrap}.chart-reading{display:flex;align-items:baseline;gap:8px;margin:8px 0;color:var(--muted);font-size:.78rem}.chart-reading strong{font-size:1.2rem;color:var(--ink)}.chart-controls{margin-bottom:6px;justify-content:space-between}.chart-controls .ranges a{padding:5px 8px}.month-strip{margin-top:10px}.month-strip .metric{display:grid;grid-template-columns:1fr auto;align-items:center;padding:11px 14px;box-shadow:none}.month-strip .metric::after{display:none}.month-strip .value{grid-row:span 2;margin:0;font-size:1.26rem}.month-strip .hint{grid-column:1}.breakdown{align-items:center;gap:17px 24px;margin:16px 0 9px}.breakdown ul{flex:1;min-width:0}.donut{position:relative;display:grid;place-items:center;flex:none;width:clamp(108px,26vw,162px);aspect-ratio:1;border-radius:50%;isolation:isolate;background:var(--slices);box-shadow:0 6px 0 #bac6ed,0 11px 14px #25315b24}.donut::before{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(145deg,#ffffff38,transparent 58%,#10245622);pointer-events:none}.donut-center{z-index:1;display:grid;place-content:center;text-align:center;width:68%;aspect-ratio:1;border-radius:50%;background:#fff;box-shadow:inset 0 3px 6px #15214f20;font-size:.62rem;color:var(--muted)}.donut-center strong{color:var(--ink);font-size:clamp(1rem,3.8vw,1.47rem);line-height:1.2;letter-spacing:-.05em}.breakdown li{grid-template-columns:10px minmax(0,1fr) auto auto;gap:5px;font-size:.77rem}.archive{margin-top:12px}@media(max-width:380px){.day-summary{padding:16px 13px}.breakdown{gap:15px 10px}.breakdown li{font-size:.68rem}.chart-panel .plot{grid-template-columns:54px minmax(0,1fr)}.chart-panel .dates{margin-left:54px}}
  .month-strip .metric{display:block}.month-strip .value{margin-top:5px;font-size:clamp(1.05rem,5vw,1.35rem)}.month-strip .hint:empty{display:none}.theme-footer{display:flex;justify-content:center;margin-top:18px}.theme-footer button{font:inherit;font-size:.81rem;border:1px solid var(--line);border-radius:8px;padding:8px 13px;background:var(--card);color:var(--ink);cursor:pointer}
-[data-theme=dark]{color-scheme:dark;--paper:#101521;--card:#1b2232;--ink:#eef2ff;--muted:#aebbd2;--line:#35415a;--green:#7598ff;--graph:#26314a}
-[data-theme=dark] .day-summary,[data-theme=dark] .donut-center,[data-theme=dark] .today{background:var(--card)}[data-theme=dark] .ranges,[data-theme=dark] .column:hover,[data-theme=dark] .column.selected,[data-theme=dark] .monthly-summary p,[data-theme=dark] .month-detail{background:var(--graph)}[data-theme=dark] .metric-link{color:#b6c7ff}[data-theme=dark] .donut{box-shadow:0 6px 0 #303c60,0 11px 14px #0005}
+
+.wrap{max-width:760px;padding-top:22px}
+.day-summary h1{font-size:clamp(1.16rem,4vw,1.58rem);font-weight:620}
+.day-values{margin:14px 0 0}.day-values>div strong{font-weight:650}
+.month-strip{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+.month-strip .metric{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:4px 12px;border:0;border-radius:0;padding:0;background:transparent}
+.month-strip .metric h2{color:var(--muted);font-size:.77rem;font-weight:600}
+.month-strip .value{grid-row:auto;margin:0;font-size:clamp(.85rem,3.8vw,1.11rem);letter-spacing:-.02em}
+.device-strip{gap:10px;margin-top:10px}.device-strip .metric{border-radius:13px}.device-strip .metric h2{color:var(--muted)}
+.history{border-radius:15px}.history-head h2,#nasveti h2,#breakdown-title{font-size:1.04rem;letter-spacing:-.02em}
+.chart-controls{margin-top:10px}.chart-reading{margin:9px 0 6px}.chart-reading strong{font-variant-numeric:tabular-nums}
+[data-theme=dark]{color-scheme:dark;--paper:#0e0e0e;--card:#181818;--ink:#f2f1ed;--muted:#b9b7b0;--line:#343432;--green:#dbab68;--lime:#e9a363;--teal:#7fc8a3;--past:#b5a2c6;--graph:#242423}
+[data-theme=dark] .day-summary,[data-theme=dark] .donut-center,[data-theme=dark] .today{background:var(--card)}
+[data-theme=dark] .ranges,[data-theme=dark] .column:hover,[data-theme=dark] .column.selected,[data-theme=dark] .monthly-summary p,[data-theme=dark] .month-detail{background:var(--graph)}
+[data-theme=dark] .ranges [aria-current]{background:#dfb478;color:#181714}
+[data-theme=dark] .metric-link,[data-theme=dark] .archive summary{color:#dfb478}
+[data-theme=dark] .metric.boiler::after{background:var(--lime)}
+[data-theme=dark] .bolt{background:#292520;color:#dfb478}
+[data-theme=dark] .donut{box-shadow:0 6px 0 #34312a,0 11px 14px #0008}
+[data-theme=dark] :focus-visible{outline-color:#e1b77c}
+[data-theme=dark] .bar:not(.device-bar){background:linear-gradient(#f0c992,var(--green))}
+[data-theme=dark] .bar.past-month{background:linear-gradient(#c9b8da,var(--past))}
+@media(max-width:450px){.wrap{padding-top:14px}.day-summary{padding:16px 14px}.month-strip{margin-top:12px;padding-top:10px}.month-strip .metric{gap:4px 7px}.month-strip .metric h2{font-size:.7rem}}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
 <div class="links"><a class="today" href="#nasveti">Nasveti</a>${day !== yesterday ? `<a class="today" href="/?days=${range}${device ? `&amp;device=${device}` : ''}${unit === '€' ? '&amp;unit=eur' : ''}">Včeraj</a>` : ''}<form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
 <section class="day-summary" aria-label="Povzetek dneva">
   <h1>Poraba ${label(day)}</h1>
   <div class="day-values">
-    <strong>${detail.kwh == null ? '—' : number.format(detail.kwh)} <small>kWh</small></strong>
+    <strong>${detail.kwh == null ? '—' : number.format(detail.kwh)} <span>kWh</span></strong>
     <div><strong>${detail.amount == null ? '—' : euros.format(detail.amount)}</strong><small>Ocena stroška</small></div>
   </div>
   ${detail.kwh == null && meterStatus ? `<p class="comparison-note">${safe(meterStatus)}</p>` : ''}
+  <div class="month-strip" aria-label="Tekoči mesec">${monthTotal(monthRows, yesterday)}</div>
 </section>
 <section class="device-strip" aria-label="Poraba po napravah">${Object.entries(devices).map(([key, name]) => applianceMetric(name, detail[key], key)).join('')}</section>
 <section class="history chart-panel" id="dnevno"><div class="history-head"><h2>${unit === '€' ? 'Dnevni strošek' : 'Dnevna poraba'}${device ? ` · ${devices[device]}` : ''}</h2><nav class="ranges" aria-label="Obdobje grafa">
@@ -322,7 +344,6 @@ ${rows.every(row => chartValue(row, device, unit) == null) ? '<p class="subline"
 ${graph(rows, day, range, device, unit)}
 </section>
 ${breakdown(detail)}
-<section class="month-strip" aria-label="Tekoči mesec">${monthTotal(monthRows, yesterday)}</section>
 <section class="history" id="nasveti"><h2>Nasveti</h2><p class="tip">${detail.boiler > 0 && detail.boiler >= (detail.climate ?? 0)
   ? 'Bojler je porabil ' + number.format(detail.boiler) + ' kWh. Ogrevanje vode prestavi v ugodnejši časovni blok, v katerem bo voda še topla, ko jo potrebujeta.'
   : detail.climate > 0
