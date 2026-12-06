@@ -86,15 +86,22 @@ export function summarize(day, payload) {
     costLabel: day >= '2026-03-01' && day <= '2026-12-31' ? 'Ocenjeni strošek porabe' : 'Ocenjeni strošek dobave' };
 }
 
-export function report(current, previous, boilerKwh, climateKwh) {
+export function report(current, previous, boilerKwh, climateKwh, month, advice = false) {
   const applianceLines = [
-    boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh?.kwh ?? boilerKwh)} kWh${boilerKwh?.partial ? ' (delen odčitek)' : ''}.`,
-    climateKwh == null ? null : `Klima: ${number.format(climateKwh?.kwh ?? climateKwh)} kWh${climateKwh?.partial ? ' (delen odčitek)' : ''}.`,
+    boilerKwh == null ? null : `Bojler: ${number.format(boilerKwh?.kwh ?? boilerKwh)} kWh.`,
+    climateKwh == null ? null : `Klima: ${number.format(climateKwh?.kwh ?? climateKwh)} kWh.`,
   ].filter(Boolean);
   const day = dateLabel.format(new Date(`${current.day}T00:00:00Z`));
+  const monthLine = month?.count ? `Ta mesec do ${day}: ${number.format(month.kwh)} kWh (${month.count}/${Number(current.day.slice(-2))} dni z odčitkom).` : null;
+  const boilerValue = boilerKwh?.kwh ?? boilerKwh;
+  const climateValue = climateKwh?.kwh ?? climateKwh;
+  const adviceText = boilerValue > 0 && boilerValue >= (climateValue ?? 0)
+    ? 'Bojler nastavi na ugodnejši časovni blok pred časom, ko potrebujeta toplo vodo.'
+    : 'Urnik klime uskladi s tem, kdaj sta doma. V dražjem bloku se izogni sočasnemu zagonu klime in bojlerja.';
+  const tip = advice ? `Nasvet: ${adviceText}` : null;
   const headline = `⚡ Poraba elektrike · ${day}`;
   if (current.count !== current.expected) {
-    return [headline, `Moj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.`, ...applianceLines].join('\n');
+    return [headline, `Moj Elektro je objavil ${current.count}/${current.expected} odčitkov. Dnevni seštevek še ni na voljo.`, ...applianceLines, monthLine, tip].filter(Boolean).join('\n');
   }
   const peakTime = clock.format(current.peak.time);
   const comparison = previous?.count === previous?.expected && previous?.kwh > 0
@@ -102,9 +109,11 @@ export function report(current, previous, boilerKwh, climateKwh) {
   return [headline,
     `${number.format(current.kwh)} kWh · ${current.costLabel.toLowerCase()} ${euro.format(current.amount)}`,
     comparison,
+    monthLine,
     ...applianceLines,
     `Najvišja 15-minutna moč: ${number.format(current.peak.kwh * 4)} kW ob ${peakTime}.`,
     current.estimated ? `${current.estimated} odčitkov ima oznako kakovosti pri viru.` : null,
+    tip,
   ].filter(Boolean).join('\n');
 }
 
@@ -194,13 +203,22 @@ export async function readDashboardYesterday(env, instant = new Date(), request 
   return record ? { day, record } : { day, count, expected };
 }
 
+async function readMonth(day, currentRecord, env) {
+  const days = Number(day.slice(-2));
+  const older = env.BOILER_READINGS ? await Promise.all(Array.from({ length: days - 1 }, (_, index) =>
+    env.BOILER_READINGS.get(`daily:${shiftDate(day, -index - 1)}`, 'json').catch(() => null))) : [];
+  const readings = [currentRecord, ...older].filter(row => isEnergyReading(row?.kwh));
+  return { count: readings.length, kwh: readings.reduce((sum, row) => sum + row.kwh, 0) };
+}
+
 async function collectDaily(env, instant, request) {
-  const { current, previous } = await loadMeterDay(env, instant, request);
-  const [boilerKwh, climateKwh] = await Promise.all([
+  const { current, previous, record } = await loadMeterDay(env, instant, request);
+  const [boilerKwh, climateKwh, month] = await Promise.all([
     readApplianceReading(current.day, env, 'boiler'),
     readApplianceReading(current.day, env, 'climate'),
+    readMonth(current.day, record, env),
   ]);
-  return report(current, previous, boilerKwh, climateKwh);
+  return report(current, previous, boilerKwh, climateKwh, month, true);
 }
 
 async function telegram(env, method, data, request = fetch) {
