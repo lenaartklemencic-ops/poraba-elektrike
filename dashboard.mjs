@@ -308,17 +308,17 @@ body{background:var(--paper)}.wrap{max-width:880px}.top{padding-bottom:14px}.day
 .device-strip{gap:10px;margin-top:10px}.device-strip .metric{border-radius:13px}.device-strip .metric h2{color:var(--muted)}
 .history{border-radius:15px}.history-head h2,#nasveti h2,#breakdown-title{font-size:1.04rem;letter-spacing:-.02em}
 .chart-controls{margin-top:10px}.chart-reading{margin:9px 0 6px}.chart-reading strong{font-variant-numeric:tabular-nums}
-[data-theme=dark]{color-scheme:dark;--paper:#0e0e0e;--card:#181818;--ink:#f2f1ed;--muted:#b9b7b0;--line:#343432;--green:#dbab68;--lime:#e9a363;--teal:#7fc8a3;--past:#b5a2c6;--graph:#242423}
+[data-theme=dark]{color-scheme:dark;--paper:#000000;--card:#181818;--ink:#f2f1ed;--muted:#b9b7b0;--line:#343432;--green:#7598ff;--lime:#a0d63a;--teal:#24bba8;--past:#a685f0;--graph:#242423}
 [data-theme=dark] .day-summary,[data-theme=dark] .donut-center,[data-theme=dark] .today{background:var(--card)}
 [data-theme=dark] .ranges,[data-theme=dark] .column:hover,[data-theme=dark] .column.selected,[data-theme=dark] .monthly-summary p,[data-theme=dark] .month-detail{background:var(--graph)}
-[data-theme=dark] .ranges [aria-current]{background:#dfb478;color:#181714}
-[data-theme=dark] .metric-link,[data-theme=dark] .archive summary{color:#dfb478}
+[data-theme=dark] .ranges [aria-current]{background:#263e9d;color:#fff}
+[data-theme=dark] .metric-link,[data-theme=dark] .archive summary{color:#b6c7ff}
 [data-theme=dark] .metric.boiler::after{background:var(--lime)}
-[data-theme=dark] .bolt{background:#292520;color:#dfb478}
-[data-theme=dark] .donut{box-shadow:0 6px 0 #34312a,0 11px 14px #0008}
-[data-theme=dark] :focus-visible{outline-color:#e1b77c}
-[data-theme=dark] .bar:not(.device-bar){background:linear-gradient(#f0c992,var(--green))}
-[data-theme=dark] .bar.past-month{background:linear-gradient(#c9b8da,var(--past))}
+[data-theme=dark] .bolt{background:#233b94;color:#ddff8e}
+[data-theme=dark] .donut{box-shadow:0 6px 0 #303c60,0 11px 14px #0008}
+[data-theme=dark] :focus-visible{outline-color:#7598ff}
+[data-theme=dark] .bar:not(.device-bar){background:linear-gradient(#6f8aff,var(--green))}
+[data-theme=dark] .bar.past-month{background:linear-gradient(#c0aaff,var(--past))}
 @media(max-width:450px){.wrap{padding-top:14px}.day-summary{padding:16px 14px}.month-strip{margin-top:12px;padding-top:10px}.month-strip .metric{gap:4px 7px}.month-strip .metric h2{font-size:.7rem}}
 html{overflow-anchor:none}
 button.today{font-family:inherit;cursor:pointer}
