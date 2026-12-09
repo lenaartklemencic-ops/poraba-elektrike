@@ -155,7 +155,7 @@ function graph(rows, day, range, device, unit) {
       const details = !device && unit === 'kWh'
         ? `${summary}, ${row.boiler == null ? 'odčitek bojlerja manjka' : `bojler ${number.format(row.boiler)} kWh`}, ${row.climate == null ? 'odčitek klime manjka' : `klima ${number.format(row.climate)} kWh`}`
         : summary;
-      return `<a class="column ${row.day === day ? 'selected' : ''}" href="${link(row.day, range, device, unit)}#dnevno"
+      return `<a class="column ${row.day === day ? 'selected' : ''}" href="${link(row.day, range, device, unit)}"
         aria-label="${safe(details)}" title="${safe(details)}" ${row.day === day ? 'aria-current="date"' : ''}>
         ${value == null ? '<span class="missing"></span>' : `<span class="bar device-bar" style="--device-color:${color};--height:${100 * value / top}%"></span>`}</a>`;
     }).join('')}
@@ -214,7 +214,7 @@ function monthlyRows(value) {
 }
 
 function monthLink(day, range, year, month = '') {
-  return `/?day=${day}&amp;days=${range}&amp;year=${year}${month ? '&amp;month=' + month : ''}#mesecno`;
+  return `/?day=${day}&amp;days=${range}&amp;year=${year}${month ? '&amp;month=' + month : ''}`;
 }
 
 function monthlyPanel(history, day, range, requestedYear, requestedMonth) {
@@ -270,7 +270,7 @@ export function renderDashboard(rows, day, yesterday, range, invoiceHistory = []
   const difference = detail.kwh != null && previous != null && previous > 0 ? detail.kwh / previous - 1 : null;
   const applianceMetric = (name, value, style) => {
     const hint = value == null ? 'Brez odčitka' : '';
-    const action = `<a class="metric-link" href="${link(day, range, style, unit)}#dnevno" aria-label="Graf porabe: ${name}"><span aria-hidden="true">↗</span></a>`;
+    const action = `<a class="metric-link" href="${link(day, range, style, unit)}" aria-label="Graf porabe: ${name}"><span aria-hidden="true">↗</span></a>`;
     return metric(name, value == null ? null : number.format(value), 'kWh', hint, style, action);
   };
 
@@ -320,9 +320,13 @@ body{background:var(--paper)}.wrap{max-width:880px}.top{padding-bottom:14px}.day
 [data-theme=dark] .bar:not(.device-bar){background:linear-gradient(#f0c992,var(--green))}
 [data-theme=dark] .bar.past-month{background:linear-gradient(#c9b8da,var(--past))}
 @media(max-width:450px){.wrap{padding-top:14px}.day-summary{padding:16px 14px}.month-strip{margin-top:12px;padding-top:10px}.month-strip .metric{gap:4px 7px}.month-strip .metric h2{font-size:.7rem}}
+html{overflow-anchor:none}
+button.today{font-family:inherit;cursor:pointer}
+#nasveti[popover]{position:fixed;inset:0;margin:auto;width:min(26rem,calc(100% - 2rem));max-height:85dvh;padding:18px;background:var(--card);color:var(--ink)}
+#nasveti::backdrop{background:#0005}
 </style></head>
 <body><main class="wrap"><header class="top"><div class="brand"><span class="bolt" aria-hidden="true">ϟ</span> Poraba elektrike</div>
-<div class="links"><a class="today" href="#nasveti">Nasveti</a>${day !== yesterday ? `<a class="today" href="/?days=${range}${device ? `&amp;device=${device}` : ''}${unit === '€' ? '&amp;unit=eur' : ''}">Včeraj</a>` : ''}<form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
+<div class="links"><button type="button" class="today" popovertarget="nasveti">Nasveti</button>${day !== yesterday ? `<a class="today" href="/?days=${range}${device ? `&amp;device=${device}` : ''}${unit === '€' ? '&amp;unit=eur' : ''}">Včeraj</a>` : ''}<form class="logout" action="/odjava" method="post"><button type="submit">Odjava</button></form></div></header>
 <section class="day-summary" aria-label="Povzetek dneva">
   <h1>Poraba ${label(day)}</h1>
   <div class="day-values">
@@ -334,18 +338,18 @@ body{background:var(--paper)}.wrap{max-width:880px}.top{padding-bottom:14px}.day
 </section>
 <section class="device-strip" aria-label="Poraba po napravah">${Object.entries(devices).map(([key, name]) => applianceMetric(name, detail[key], key)).join('')}</section>
 <section class="history chart-panel" id="dnevno"><div class="history-head"><h2>${unit === '€' ? 'Dnevni strošek' : 'Dnevna poraba'}${device ? ` · ${devices[device]}` : ''}</h2><nav class="ranges" aria-label="Obdobje grafa">
-<a href="${link(day, 7, device, unit)}#dnevno" ${range === 7 ? 'aria-current="true"' : ''}>7 dni</a>
-<a href="${link(day, 30, device, unit)}#dnevno" ${range === 30 ? 'aria-current="true"' : ''}>30 dni</a></nav></div>
+<a href="${link(day, 7, device, unit)}" ${range === 7 ? 'aria-current="true"' : ''}>7 dni</a>
+<a href="${link(day, 30, device, unit)}" ${range === 30 ? 'aria-current="true"' : ''}>30 dni</a></nav></div>
 <div class="chart-controls">
-  <nav class="ranges" aria-label="Naprava">${[null, ...Object.keys(devices)].map(key => `<a href="${link(day, range, key, unit)}#dnevno" ${(device ?? null) === key ? 'aria-current="true"' : ''}>${key ? devices[key] : 'Skupaj'}</a>`).join('')}</nav>
-  <nav class="ranges" aria-label="Enota">${['kWh', '€'].map(choice => `<a href="${link(day, range, device, choice)}#dnevno" ${unit === choice ? 'aria-current="true"' : ''}>${choice}</a>`).join('')}</nav>
+  <nav class="ranges" aria-label="Naprava">${[null, ...Object.keys(devices)].map(key => `<a href="${link(day, range, key, unit)}" ${(device ?? null) === key ? 'aria-current="true"' : ''}>${key ? devices[key] : 'Skupaj'}</a>`).join('')}</nav>
+  <nav class="ranges" aria-label="Enota">${['kWh', '€'].map(choice => `<a href="${link(day, range, device, choice)}" ${unit === choice ? 'aria-current="true"' : ''}>${choice}</a>`).join('')}</nav>
 </div>
 ${rows.every(row => chartValue(row, device, unit) == null) ? '<p class="subline">V tem obdobju še ni odčitkov.</p>' : ''}
 <div class="chart-reading"><strong>${selectedChartValue == null ? '—' : unit === '€' ? euros.format(selectedChartValue) : `${number.format(selectedChartValue)} kWh`}</strong><span>${label(day, shortFormat)}</span></div>
 ${graph(rows, day, range, device, unit)}
 </section>
 ${breakdown(detail)}
-<section class="history" id="nasveti"><h2>Nasveti</h2><p class="tip">${detail.boiler > 0 && detail.boiler >= (detail.climate ?? 0)
+<section class="history" id="nasveti" popover aria-labelledby="tips-title"><div class="history-head"><h2 id="tips-title">Nasveti</h2><button class="today" type="button" popovertarget="nasveti" popovertargetaction="hide">Zapri</button></div><p class="tip">${detail.boiler > 0 && detail.boiler >= (detail.climate ?? 0)
   ? 'Bojler je porabil ' + number.format(detail.boiler) + ' kWh. Ogrevanje vode prestavi v ugodnejši časovni blok, v katerem bo voda še topla, ko jo potrebujeta.'
   : detail.climate > 0
     ? 'Klima je porabila ' + number.format(detail.climate) + ' kWh. Urnik nastavi glede na to, kdaj sta doma, in se izogni sočasnemu zagonu klime in bojlerja v dražjem bloku.'
@@ -426,7 +430,7 @@ if (root) {
         ? [...root.querySelectorAll('nav a')].find(link => link.closest('nav').getAttribute('aria-label') === nav && link.textContent.trim() === label)
         : appliance ? [...root.querySelectorAll('a[aria-label]')].find(link => link.getAttribute('aria-label') === appliance) : null;
       focus?.focus({ preventScroll: true });
-      window.scrollTo({ top, behavior: 'instant' });
+      if (window.scrollY !== top) window.scrollTo({ top, behavior: 'instant' });
     } catch (error) {
       if (error.name !== 'AbortError') console.warn('Osvežitev prikaza ni uspela.', error);
     }
@@ -436,11 +440,9 @@ if (root) {
   root.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
     if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (link.origin !== location.origin || link.hash !== '#dnevno') return;
+    if (link.origin !== location.origin || link.pathname !== '/' || link.hash) return;
     event.preventDefault();
-    const url = new URL(link.href);
-    url.hash = '';
-    navigate(url, { control: link });
+    navigate(link.href, { control: link });
   });
   root.addEventListener('submit', event => {
     if (!event.submitter || !event.target.matches('.theme-footer form')) return;
